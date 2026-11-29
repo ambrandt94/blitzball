@@ -79,7 +79,7 @@ export class InputManager {
   /** Set when pointerrawupdate already recorded this frame's motion. */
   private sawPointerDelta = false;
   private canvas: HTMLElement;
-  private padButtons = { a: false, b: false, x: false, y: false, rb: false, rt: false, rs: false, l3: false };
+  private padButtons = { a: false, b: false, x: false, y: false, rb: false, rt: false, rs: false, l3: false, dLeft: false };
   private lastGrabMs = -1;
   private lastPadGrabMs = -1;
   private grabEdge = false;
@@ -412,6 +412,7 @@ export class InputManager {
     const rs = down(11);
     const dUp = down(12);
     const dDown = down(13);
+    const dLeft = down(14);
 
     const aEdge = a && !this.padButtons.a;
     const bEdge = b && !this.padButtons.b;
@@ -422,6 +423,7 @@ export class InputManager {
     const l3 = down(9);
     const l3Edge = l3 && !this.padButtons.l3;
     const rbEdge = rb && !this.padButtons.rb;
+    const dLeftEdge = dLeft && !this.padButtons.dLeft;
     // X grabs. A second X inside the window, Y, or RB dives. Y used to drop;
     // dropping the ball on a pad is the left stick click.
     let burst = yEdge || rbEdge;
@@ -430,7 +432,7 @@ export class InputManager {
       if (classifyGrabClick(now, this.lastPadGrabMs).dive) burst = true;
       this.lastPadGrabMs = now;
     }
-    this.padButtons = { a, b, x, y, rb, rt, rs, l3 };
+    this.padButtons = { a, b, x, y, rb, rt, rs, l3, dLeft };
 
     return {
       move: new THREE.Vector3(lx, 0, -ly),
@@ -453,7 +455,8 @@ export class InputManager {
       zoomTogglePressed: rsEdge,
       resetBall: down(8),
       level: false,
-      ballCamToggle: false,
+      // Y dives. Back resets the ball and the right stick toggles zoom, so ball cam is D-pad left.
+      ballCamToggle: dLeftEdge,
     };
   }
 
@@ -534,6 +537,7 @@ export class InputManager {
       intent.zoomOut = intent.zoomOut || Boolean(pad.zoomOut);
       intent.zoomTogglePressed = intent.zoomTogglePressed || Boolean(pad.zoomTogglePressed);
       intent.resetBall = intent.resetBall || Boolean(pad.resetBall);
+      intent.ballCamToggle = intent.ballCamToggle || Boolean(pad.ballCamToggle);
     }
 
     this.playback = {

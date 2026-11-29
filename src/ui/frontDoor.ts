@@ -286,6 +286,7 @@ export class FrontDoor {
       note('WASD swim. Space up, Ctrl down. Mouse looks. Right mouse aims.'),
       note('Left click grabs. Double-click dives. Hold left click to throw, and move the mouse or right stick to curve. Let go and it straightens.'),
       note('C kicks. Q dives. F passes. P pauses.'),
+      note('B toggles ball cam. D-pad left does it on a controller. It starts off.'),
       skip,
       choice('Play', () => this.start(true)),
       choice('Back', () => this.show('mode')),

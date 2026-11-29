@@ -175,6 +175,33 @@
         outline: 1px solid rgba(180, 210, 255, 0.8);
         outline-offset: 2px;
       }
+      #ball-cam {
+        position: absolute;
+        top: 16px;
+        left: 16px;
+        z-index: 4;
+        pointer-events: auto;
+        padding: 6px 12px;
+        border-radius: 999px;
+        border: 1px solid rgba(150, 190, 255, 0.28);
+        background: rgba(8, 20, 38, 0.94);
+        color: #d7e8ff;
+        font: inherit;
+        font-size: 0.78rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        cursor: pointer;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+      }
+      #ball-cam[aria-pressed='true'] {
+        border-color: rgba(180, 220, 255, 0.85);
+        color: #f4f8ff;
+        background: rgba(18, 52, 96, 0.96);
+      }
+      #ball-cam:focus-visible {
+        outline: 1px solid rgba(180, 210, 255, 0.8);
+        outline-offset: 2px;
+      }
       #help-hint {
         position: absolute;
         left: 12px;
@@ -704,9 +731,10 @@
           <li><kbd>X</kbd> grab · <kbd>Z</kbd> drop · <kbd>F</kbd> pass</li>
           <li><kbd>G</kbd> call pass · <kbd>B</kbd> ball cam · <kbd>V</kbd> zoom</li>
           <li><kbd>R</kbd> level · <kbd>P</kbd> pause · <kbd>]</kbd> step · <kbd>H</kbd> hide</li>
-          <li>Pad: <kbd>X</kbd> grab · double <kbd>X</kbd> / <kbd>Y</kbd> / <kbd>RB</kbd> dive · <kbd>L3</kbd> drop</li>
+          <li>Pad: <kbd>X</kbd> grab · double <kbd>X</kbd> / <kbd>Y</kbd> / <kbd>RB</kbd> dive · <kbd>L3</kbd> drop · <kbd>D-left</kbd> ball cam</li>
         </ul>
         <button id="fullscreen-btn" type="button">Fullscreen</button>
+        <button id="ball-cam" type="button" aria-pressed="false">Ball cam off</button>
         <div id="help-hint" hidden>H: help</div>
         <div id="tackle-meter" aria-hidden="true"><div class="fill" id="tackle-fill"></div></div>
         <div id="charge">
