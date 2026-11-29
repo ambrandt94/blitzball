@@ -15,11 +15,18 @@ import {
 } from './playerProfile';
 import { BLITZBALL_OUTFITS } from '../characters/outfits';
 import { stepRestPose } from '../render/swimmerModel';
+import type { NetSession } from '../net/session';
+import { RoomBrowser } from './rooms';
 
-type Screen = 'splash' | 'settings' | 'character' | 'mode' | 'controls';
+type Screen = 'splash' | 'settings' | 'character' | 'mode' | 'controls' | 'online';
 
 export class FrontDoor {
-  private hooks: { onStart: (profile: PlayerProfile) => void; onResume: () => void; onPause: () => void };
+  private hooks: {
+    onStart: (profile: PlayerProfile) => void;
+    onResume: () => void;
+    onPause: () => void;
+    onOnline?: (session: NetSession) => void;
+  };
   private root: HTMLElement;
   private pause: HTMLElement;
   private draft: PlayerProfile;
@@ -36,8 +43,14 @@ export class FrontDoor {
     body: Body | null;
     busy: boolean;
   } | null = null;
+  private rooms: RoomBrowser | null = null;
 
-  constructor(hooks: { onStart: (profile: PlayerProfile) => void; onResume: () => void; onPause: () => void }) {
+  constructor(hooks: {
+    onStart: (profile: PlayerProfile) => void;
+    onResume: () => void;
+    onPause: () => void;
+    onOnline?: (session: NetSession) => void;
+  }) {
     this.hooks = hooks;
     this.draft = loadPlayerProfile();
     this.root = document.createElement('div');
@@ -117,11 +130,13 @@ export class FrontDoor {
       const old = this.root.querySelector('[data-screen="character"]');
       if (old) old.replaceWith(next);
     }
+    if (this.screen !== 'online') this.rooms?.stop();
     if (screen === 'splash') this.syncSplash();
     for (const page of this.root.querySelectorAll<HTMLElement>('[data-screen]')) {
       page.hidden = page.dataset.screen !== screen;
     }
     if (screen === 'character') void this.ensurePreview();
+    if (screen === 'online') this.rooms?.start();
     this.focusChoice(this.root.querySelector<HTMLElement>(`[data-screen="${screen}"]`) ?? this.root);
   }
 
@@ -132,6 +147,7 @@ export class FrontDoor {
       this.character(),
       this.mode(),
       this.controls(),
+      this.online(),
     );
   }
 
@@ -268,6 +284,23 @@ export class FrontDoor {
       detail.textContent = mode.detail;
       page.append(button, detail);
     }
+    page.append(choice('Online', () => this.show('online')), choice('Back', () => this.back()));
+    return page;
+  }
+
+  openOnline(code = ''): void {
+    this.root.hidden = false;
+    this.pause.hidden = true;
+    this.running = true;
+    this.show('online');
+    if (code) this.rooms?.prefill(code);
+    requestAnimationFrame(this.frame);
+  }
+
+  private online(): HTMLElement {
+    const page = screen('online');
+    this.rooms = new RoomBrowser((session) => this.hooks.onOnline?.(session));
+    this.rooms.mount(page);
     page.append(choice('Back', () => this.back()));
     return page;
   }
@@ -343,6 +376,10 @@ export class FrontDoor {
   }
 
   private back(): void {
+    if (this.screen === 'online') {
+      this.show('mode');
+      return;
+    }
     if (this.screen === 'settings' || (this.screen === 'character' && this.backTo === 'splash') || this.screen === 'mode' && this.backTo === 'splash') {
       this.show('splash');
       return;

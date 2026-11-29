@@ -803,6 +803,22 @@ export class Simulation {
 
     for (const p of this.players) {
       if (!p.active || p.role !== 'ai') continue;
+      if (this.netRemote.has(p.id)) {
+        const pose = this.netPose.get(p.id);
+        if (pose) {
+          p.position.set(pose.p[0], pose.p[1], pose.p[2]);
+          p.velocity.set(pose.v[0], pose.v[1], pose.v[2]);
+          p.facing.set(pose.f[0], pose.f[1], pose.f[2]);
+          if (p.facing.lengthSq() > 1e-8) p.facing.normalize();
+        }
+        if (this.netClaims.delete(p.id)) this.tryClaim(p);
+        const toss = this.netToss.get(p.id);
+        if (toss && this.ball.ownerId === p.id) {
+          this.netToss.delete(p.id);
+          this.releaseBall(new THREE.Vector3(toss[0], toss[1], toss[2]));
+        }
+        continue;
+      }
       const onDefense = p.team !== human.team;
       if (p.aiBehavior === 'goalie') {
         if (!live) {
@@ -1649,6 +1665,54 @@ export class Simulation {
       const closing = this.ball.velocity.dot(normal) - player.velocity.dot(normal);
       if (closing >= 0) continue;
       this.ball.velocity.addScaledVector(normal, -(1 + restitution) * closing);
+    }
+  }
+
+  /** Remote humans. The host copies their pose and skips the AI for these ids. */
+  private netRemote = new Set<number>();
+  private netPose = new Map<number, { p: number[]; v: number[]; f: number[] }>();
+  private netClaims = new Set<number>();
+  private netToss = new Map<number, number[]>();
+
+  markRemote(id: number, on: boolean): void {
+    if (on) this.netRemote.add(id);
+    else {
+      this.netRemote.delete(id);
+      this.netPose.delete(id);
+      this.netClaims.delete(id);
+      this.netToss.delete(id);
+    }
+  }
+
+  pushRemote(id: number, pose: { p: number[]; v: number[]; f: number[] }, claim: boolean, toss: number[] | null): void {
+    this.netRemote.add(id);
+    this.netPose.set(id, pose);
+    if (claim) this.netClaims.add(id);
+    if (toss) this.netToss.set(id, toss);
+  }
+
+  /** Clients paint the host's ball and the other bodies over the local step. */
+  applyNetPose(
+    ball: { p: number[]; v: number[] },
+    ownerId: number | null,
+    bodies: { id: number; p: number[]; v: number[]; f: number[] }[],
+  ): void {
+    this.ball.position.lerp(new THREE.Vector3(ball.p[0], ball.p[1], ball.p[2]), 0.45);
+    this.ball.velocity.set(ball.v[0], ball.v[1], ball.v[2]);
+    if (ownerId == null) {
+      if (this.ball.possession === 'held') this.releaseBall();
+    } else if (this.ball.ownerId !== ownerId) {
+      const owner = this.players.find((player) => player.id === ownerId);
+      if (owner) this.giveBall(owner);
+    }
+    for (const body of bodies) {
+      const player = this.players.find((item) => item.id === body.id);
+      if (!player || player.role === 'human') continue;
+      const next = new THREE.Vector3(body.p[0], body.p[1], body.p[2]);
+      player.position.lerp(next, 0.45);
+      player.velocity.set(body.v[0], body.v[1], body.v[2]);
+      player.facing.set(body.f[0], body.f[1], body.f[2]);
+      if (player.facing.lengthSq() > 1e-8) player.facing.normalize();
     }
   }
 

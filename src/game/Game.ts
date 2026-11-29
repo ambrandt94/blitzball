@@ -16,6 +16,8 @@ import { DevPanel, defaultTunables } from '../ui/DevPanel';
 import { FrontDoor } from '../ui/frontDoor';
 import { matchRoster } from '../ui/matchPresets';
 import { loadPlayerProfile, type PlayMode, type PlayerProfile } from '../ui/playerProfile';
+import { isOutfitId } from '../characters/outfits';
+import { NetSession } from '../net/session';
 import type { InputIntent } from './types';
 
 function savedOrDebugIndicators(): IndicatorSettings {
@@ -78,6 +80,8 @@ export class Game {
   private input: InputManager;
   private dev: DevPanel;
   private front: FrontDoor | null = null;
+  private net: NetSession | null = null;
+  private keepNet = false;
   private debugPlay = false;
   private played = 0;
   private clockEl: HTMLElement | null = null;
@@ -187,6 +191,7 @@ export class Game {
       onStart: (profile) => this.beginPlay(profile),
       onResume: () => this.resumeFromMenu(),
       onPause: () => this.openPause(),
+      onOnline: (session) => this.beginOnline(session),
     });
     this.input.onUnlock = () => {
       if (this.front?.isFlowOpen()) return;
@@ -204,6 +209,8 @@ export class Game {
       this.paused = true;
       this.hideHud(true);
       this.front.openFlow();
+      const room = params.get('room');
+      if (room) this.front.openOnline(room);
     }
     const shot = new URLSearchParams(location.search).get('shot');
     if (shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play') {
@@ -336,6 +343,7 @@ export class Game {
     this.sim.noteZoomToggle(fresh);
 
     const intent = this.pendingEdge ? orEdges(this.pendingEdge, fresh) : fresh;
+    this.net?.beforeStep(this.sim);
 
     const targetScale = playbackScale(
       this.tunables.timeScale,
@@ -359,6 +367,7 @@ export class Game {
       this.sim.step(FIXED_DT, steps === 0 ? intent : withoutEdges(intent));
     }
     this.pendingEdge = clock.steps > 0 ? null : intent;
+    this.net?.afterStep(this.sim, intent);
 
     this.sim.updateAimPresentation(fresh, dt, gameDt);
     this.lastZoom = this.sim.isZoomOut(fresh);
@@ -412,7 +421,58 @@ export class Game {
     this.hideHud(false);
   }
 
+  private beginOnline(session: NetSession): void {
+    this.net?.close();
+    this.net = session;
+    this.keepNet = true;
+    session.onRoster = () => this.applyNetLooks();
+    session.onClosed = () => {
+      if (this.net !== session) return;
+      this.net = null;
+      const names = document.getElementById('net-names');
+      if (names) names.hidden = true;
+      this.paused = true;
+      this.input.setSuspended(true);
+      this.hideHud(true);
+      this.front?.openFlow();
+    };
+    this.beginPlay({ ...loadPlayerProfile(), mode: 'match' });
+    this.applyNetLooks();
+  }
+
+  private applyNetLooks(): void {
+    const session = this.net;
+    const names = document.getElementById('net-names');
+    if (!session) {
+      if (names) names.hidden = true;
+      return;
+    }
+    if (names) {
+      names.hidden = false;
+      names.textContent = `${session.code} · ${session.members.map((member) => member.name).join(' · ')}`;
+    }
+    for (const member of session.members) {
+      if (member.seat === session.seat || !isOutfitId(member.look.outfit)) continue;
+      const id = session.displayId(member.seat, this.sim);
+      if (id < 0) continue;
+      this.view.setPeerLook(id, {
+        outfit: member.look.outfit,
+        tone: member.look.tone,
+        hair: member.look.hair,
+        hairColor: member.look.hairColor,
+        teamColor: member.look.teamColor,
+      });
+    }
+  }
+
   private beginPlay(profile: PlayerProfile): void {
+    if (!this.keepNet) {
+      this.net?.close();
+      this.net = null;
+      const names = document.getElementById('net-names');
+      if (names) names.hidden = true;
+    }
+    this.keepNet = false;
     this.played = 0;
     if (profile.mode === 'debug') {
       this.debugPlay = true;
