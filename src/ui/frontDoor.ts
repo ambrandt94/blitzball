@@ -14,6 +14,7 @@ import {
   type PlayerProfile,
 } from './playerProfile';
 import { BLITZBALL_OUTFITS } from '../characters/outfits';
+import { stepRestPose } from '../render/swimmerModel';
 
 type Screen = 'splash' | 'settings' | 'character' | 'mode' | 'controls';
 
@@ -407,6 +408,7 @@ export class FrontDoor {
     if (!this.running && this.pause.hidden) return;
     this.pollPad();
     if (this.preview?.body) {
+      stepRestPose(this.preview.body, 1 / 60);
       this.preview.body.object3D.rotation.y += 0.01;
       this.preview.renderer.render(this.preview.scene, this.preview.camera);
     }
