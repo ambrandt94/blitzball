@@ -47,6 +47,8 @@ function resolveChecks(): void {
   if (resolveIdleClip({ Tread: tread, Float: titled }, tread) !== titled) {
     fail('Float was ignored');
   }
+  if (resolveIdleClip({ Idle: standing }, null) !== null) fail('land Idle was used when Tread was missing');
+  if (resolveIdleClip({}, null) !== null) fail('missing clips did not resolve to null');
 }
 
 function bone(name: string, y: number, x = 0): THREE.Bone {
@@ -189,7 +191,8 @@ function assertPosed(label: string, upper: THREE.Bone): void {
 }
 
 function poseStates(): void {
-  const { group, rig, upper } = restRig(false);
+  const { group, rig, upper } = restRig(true);
+  if (!rig.idle) fail('Float did not get its own rest action');
   const { sim, human } = freshSim();
   const step = (label: string, frames = 20, dt = 1 / 60) => {
     for (let i = 0; i < frames; i++) updateSwimmerRig(rig, group, human, sim, dt);
@@ -229,17 +232,38 @@ function poseStates(): void {
   for (let i = 0; i < 10; i++) updateSwimmerRig(rig, group, human, sim, 1 / 60);
   human.velocity.set(0, 0, 16);
   let prev = rig.swim.getEffectiveWeight();
+  let prevArm = upper.quaternion.clone();
   for (let i = 0; i < 40; i++) {
     updateSwimmerRig(rig, group, human, sim, 1 / 60);
     assertPosed('swim blend', upper);
     const swimW = rig.swim.getEffectiveWeight();
     const treadW = rig.tread.getEffectiveWeight();
-    if (swimW < 0.02 && treadW < 0.02) fail('swim blend dropped every clip');
+    const idleW = rig.idle?.getEffectiveWeight() ?? 0;
+    if (swimW < 0.02 && treadW < 0.02 && idleW < 0.02) fail('swim blend dropped every clip');
+    const step = quatDelta(upper.quaternion, prevArm);
+    if (step > (8 * Math.PI) / 180) fail(`Float to Swim jumped ${((step * 180) / Math.PI).toFixed(1)}°`);
+    prevArm.copy(upper.quaternion);
     weights.push(swimW);
     if (i > 0 && swimW + 0.02 < prev) fail('swim weight fell while speed stayed up');
     prev = swimW;
   }
-  if (weights[weights.length - 1]! < 0.55) fail('swim never took over from tread');
+  if (weights[weights.length - 1]! < 0.55) fail('swim never took over from Float');
+
+  human.velocity.set(0, 0, 0);
+  sim.strafing = true;
+  let prevTread = rig.tread.getEffectiveWeight();
+  for (let i = 0; i < 50; i++) {
+    const before = upper.quaternion.clone();
+    updateSwimmerRig(rig, group, human, sim, 1 / 60);
+    assertPosed('Float to Tread', upper);
+    const step = quatDelta(upper.quaternion, before);
+    if (step > (8 * Math.PI) / 180) fail(`Float to Tread jumped ${((step * 180) / Math.PI).toFixed(1)}°`);
+    const treadW = rig.tread.getEffectiveWeight();
+    if (i > 0 && treadW + 0.02 < prevTread) fail('tread weight fell while aiming');
+    prevTread = treadW;
+  }
+  if (rig.tread.getEffectiveWeight() < 0.55) fail('aim never crossed from Float to Tread');
+  sim.strafing = false;
 
   const previewBone = bone('UpperArm_R', 0);
   const root = new THREE.Bone();

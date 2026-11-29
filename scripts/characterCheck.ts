@@ -23,7 +23,37 @@ if (manifest.namespace !== 'blitzball') fail('kit namespace');
 for (const id of ['trunks', 'onepiece', 'boardshorts', 'boardshorts_asym']) {
   if (!manifest.garments[id]) fail(`missing garment ${id}`);
 }
-if (!manifest.clips.Swim || !manifest.clips.Tread) fail('kit clips');
+if (!manifest.clips.Swim || !manifest.clips.Tread || !manifest.clips.Float) fail('kit clips');
+if ((manifest as { version?: string }).version !== '1.2.0') fail('kit version');
+
+const clipJson = (file: string) =>
+  JSON.parse(readFileSync(`public/cf/kits/blitzball/${file}`, 'utf8')) as {
+    name: string;
+    duration: number;
+    tracks: { name: string; values: number[] }[];
+  };
+const swimClip = clipJson(manifest.clips.Swim.file);
+const treadClip = clipJson(manifest.clips.Tread.file);
+const floatClip = clipJson(manifest.clips.Float.file);
+if (floatClip.name !== 'Float' || Math.abs(floatClip.duration - 2.4) > 0.05) fail('Float clip header');
+const boneSet = (clip: typeof floatClip) => new Set(clip.tracks.map((track) => track.name.split('.')[0]));
+if ([...boneSet(floatClip)].includes('Root')) fail('Float keys Root');
+for (const bone of new Set([...boneSet(swimClip), ...boneSet(treadClip)])) {
+  if (!boneSet(floatClip).has(bone)) fail(`Float is missing ${bone}`);
+}
+const quatOf = (clip: typeof floatClip, bone: string) =>
+  clip.tracks.find((track) => track.name === `${bone}.quaternion`)?.values.slice(0, 4);
+const treadTrans = quatOf(treadClip, 'Trans');
+const floatTrans = quatOf(floatClip, 'Trans');
+if (!treadTrans || !floatTrans) fail('Trans quaternion missing');
+const transDot = Math.abs(
+  treadTrans[0]! * floatTrans[0]! +
+    treadTrans[1]! * floatTrans[1]! +
+    treadTrans[2]! * floatTrans[2]! +
+    treadTrans[3]! * floatTrans[3]!,
+);
+const transDeg = (2 * Math.acos(Math.min(1, transDot)) * 180) / Math.PI;
+if (transDeg > 6) fail(`Float start is ${transDeg.toFixed(1)}° off Tread`);
 if (!manifest.garments.boardshorts_asym?.hides?.includes('trunks:leg_L')) fail('asym hide');
 if (manifest.garments.trunks?.dye?.[0]?.kind !== 'tint') fail('tint dye');
 
@@ -41,7 +71,9 @@ const loaded = await runtime.loadKit(manifest, {
   baseUrl: new URL('../public/cf/kits/blitzball/', import.meta.url).href,
 });
 if (!loaded.garments.includes('blitzball/boardshorts')) fail(`garments ${loaded.garments.join(',')}`);
-if (!loaded.clips.includes('Swim') || !loaded.clips.includes('Tread')) fail(`clips ${loaded.clips.join(',')}`);
+if (!loaded.clips.includes('Swim') || !loaded.clips.includes('Tread') || !loaded.clips.includes('Float')) {
+  fail(`clips ${loaded.clips.join(',')}`);
+}
 
 const cf = runtime as unknown as Parameters<typeof recipeForOutfit>[0];
 const board = recipeForOutfit(cf, 'boardshorts', '#1c6fe0');

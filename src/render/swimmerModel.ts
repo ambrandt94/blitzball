@@ -509,17 +509,16 @@ export interface ForgeBody {
 }
 
 /**
- * Idle clip names, first match wins. A kit that ships `float` becomes the
- * resting loop with no further code change. Standing `Idle` is not in this
- * list: it is a walk-cycle rest and pulls a swimmer upright.
+ * Idle clip names, first match wins. Kit 1.2.0 ships `Float`. Standing `Idle`
+ * is a land rest and is never used in the water.
  */
-export const IDLE_CLIP_NAMES = ['float', 'Float'] as const;
+export const IDLE_CLIP_NAMES = ['Float', 'float'] as const;
 
-/** `float` when the kit has it, otherwise Tread. Never the standing Idle. */
+/** Float, then Tread, then null. Never the standing Idle. */
 export function resolveIdleClip(
   clips: { [name: string]: THREE.AnimationClip | undefined },
-  tread: THREE.AnimationClip,
-): THREE.AnimationClip {
+  tread: THREE.AnimationClip | null | undefined,
+): THREE.AnimationClip | null {
   for (const name of IDLE_CLIP_NAMES) {
     const clip = clips[name];
     if (clip && clip.tracks.length > 0) return clip;
@@ -527,7 +526,8 @@ export function resolveIdleClip(
   for (const [name, clip] of Object.entries(clips)) {
     if (name.toLowerCase() === 'float' && clip && clip.tracks.length > 0) return clip;
   }
-  return tread;
+  if (tread && tread.tracks.length > 0) return tread;
+  return null;
 }
 
 function keepPlaying(action: THREE.AnimationAction | null): void {
@@ -543,8 +543,8 @@ function keepPlaying(action: THREE.AnimationAction | null): void {
  */
 export function stepRestPose(body: { mixer: THREE.AnimationMixer; clips: { [name: string]: THREE.AnimationClip | undefined } }, dt: number): void {
   const tread = body.clips.Tread;
-  if (!tread) return;
   const clip = resolveIdleClip(body.clips, tread);
+  if (!clip) return;
   const action = body.mixer.clipAction(clip);
   keepPlaying(action);
   action.setEffectiveWeight(1);
@@ -591,7 +591,7 @@ export function attachForgeSwimmer(group: THREE.Group, body: ForgeBody, playerId
     const idleClip = resolveIdleClip(body.clips, treadClip);
     // One action per clip. When the rest loop is Tread itself, that action is
     // `tread` and a second idle action would be the same object.
-    const idle = idleClip === treadClip ? null : mixer.clipAction(idleClip);
+    const idle = !idleClip || idleClip === treadClip ? null : mixer.clipAction(idleClip);
     keepPlaying(swim);
     keepPlaying(tread);
     keepPlaying(idle);
