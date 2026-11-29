@@ -6,7 +6,9 @@ import type { PlayerState } from '../game/types';
 import type { Simulation } from '../sim/Simulation';
 import { authoritativeUp } from '../sim/math';
 import { TEAM } from './swimmer';
+import { KICK_DROP_CLIP, THROW_OVERHAND_CLIP, actionClip } from './actionClips';
 import { sampleThrowPose } from './throwPose';
+import { dropKickPose } from '../sim/kick';
 
 /**
  * The file is about a metre tall and 0.27 m thick, feet on Y=0.
@@ -156,6 +158,9 @@ export interface SwimmerRig {
   armLag: Spring1;
   legLag: Spring1;
   prevFacing: THREE.Vector3;
+  /** Forge clips, when the wardrobe has them. Null keeps the procedural pose. */
+  throwOverhand: THREE.AnimationAction | null;
+  kickDrop: THREE.AnimationAction | null;
 }
 
 interface PosedBone {
@@ -255,12 +260,45 @@ const goal = {
 const throwLive = {
   active: false,
   power: 0,
+  /** 0 brace, 1 lunge. Ignored once `release` is playing the follow-through. */
+  clock: 0,
   release: -1,
   pass: false,
   curveRight: 0,
   curveUp: 0,
   throwRight: true,
+  /** A Forge clip is driving the body, so the procedural arms stay out of the way. */
+  clip: false,
 };
+
+function optionalClip(
+  mixer: THREE.AnimationMixer,
+  clips: Record<string, THREE.AnimationClip> | undefined,
+  name: string,
+): THREE.AnimationAction | null {
+  const clip = actionClip(clips, name);
+  if (!clip) return null;
+  const action = mixer.clipAction(clip);
+  action.setLoop(THREE.LoopOnce, 0);
+  action.clampWhenFinished = true;
+  action.play();
+  action.setEffectiveWeight(0);
+  return action;
+}
+
+/** Play a Forge clip across `phase` 0..1. Returns false when the wardrobe has no such clip. */
+function driveAction(action: THREE.AnimationAction | null, phase: number, on: boolean): boolean {
+  if (!action) return false;
+  if (!on) {
+    action.setEffectiveWeight(0);
+    return false;
+  }
+  const duration = Math.max(0.05, action.getClip().duration);
+  action.play();
+  action.setEffectiveWeight(1);
+  action.time = THREE.MathUtils.clamp(phase, 0, 1) * duration;
+  return true;
+}
 
 function materialList(mesh: THREE.Mesh): THREE.Material[] {
   return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -449,6 +487,8 @@ export function attachSwimmerModel(
       armLag: spring1(),
       legLag: spring1(),
       prevFacing: new THREE.Vector3(),
+      throwOverhand: null,
+      kickDrop: null,
       lenUpperL: lowerL.position.length(),
       lenLowerL: handL.position.length(),
       lenUpperR: lowerR.position.length(),
@@ -657,6 +697,8 @@ export function attachForgeSwimmer(group: THREE.Group, body: ForgeBody, playerId
       armLag: spring1(),
       legLag: spring1(),
       prevFacing: new THREE.Vector3(),
+      throwOverhand: optionalClip(mixer, body.clips, THROW_OVERHAND_CLIP),
+      kickDrop: optionalClip(mixer, body.clips, KICK_DROP_CLIP),
       lenUpperL: lowerL.position.length(),
       lenLowerL: handL.position.length(),
       lenUpperR: lowerR.position.length(),
@@ -749,6 +791,7 @@ function fillGoal(player: PlayerState, _sim: Simulation, swimWeight: number, cat
     return;
   }
 
+  if (throwLive.clip) return;
   if (throwLive.active) {
     const sample = sampleThrowPose(
       throwLive.power,
@@ -757,6 +800,7 @@ function fillGoal(player: PlayerState, _sim: Simulation, swimWeight: number, cat
       throwLive.curveRight,
       throwLive.curveUp,
       throwLive.throwRight,
+      throwLive.clock,
     );
     // Swim is already horizontal around Trans, so a full pitch would fold the body.
     // The twist still reads. Tread gets the whole lunge.
@@ -1013,11 +1057,16 @@ export function updateSwimmerRig(
   rig.curveUpShown = springTo(rig.curveUpSpring, throwing ? curveU : 0, stiffness, dt);
   throwLive.active = throwing;
   throwLive.power = rig.throwShown;
+  const shotClock = sim.throwClock();
+  throwLive.clock = shotClock >= 0 ? shotClock : chargingShot ? rig.throwShown : player.windup;
   throwLive.release = release;
   throwLive.pass = chargingPass || releasingPass;
   throwLive.curveRight = rig.curveRightShown;
   throwLive.curveUp = rig.curveUpShown;
   throwLive.throwRight = player.throwArm !== 'left';
+  const kickPhase = sim.dropKickPhase(player.id);
+  throwLive.clip = driveAction(rig.throwOverhand, throwLive.clock, throwing && !throwLive.pass);
+  driveAction(rig.kickDrop, kickPhase, kickPhase >= 0);
 
   const aiming = wantsAimPosture({
     human: humanThrow,
@@ -1050,6 +1099,11 @@ export function updateSwimmerRig(
   rig.swim.setEffectiveWeight(rig.swimWeight);
   rig.tread.setEffectiveWeight(rig.wTread.value / weightSum);
   if (rig.idle) rig.idle.setEffectiveWeight(rig.wIdle.value / weightSum);
+  if (throwLive.clip || (kickPhase >= 0 && rig.kickDrop)) {
+    rig.swim.setEffectiveWeight(0);
+    rig.tread.setEffectiveWeight(0);
+    if (rig.idle) rig.idle.setEffectiveWeight(0);
+  }
   const amount = tun.swimAnim ? tun.swimAnimAmount / Math.max(0.05, PLAYER.swimAnimAmount) : 0;
   const strokeTarget = tun.swimAnim ? tun.swimAnimRate * (0.35 + 1.05 * speed01) * amount : 0;
   springTo(rig.stroke, strokeTarget, stiffness, dt);
@@ -1220,6 +1274,22 @@ const _palmWant = new THREE.Vector3();
  * The clip's wrist bend stays; only the twist changes. `weight` slerps from
  * the quaternion the mixer just wrote.
  */
+function applyDropKick(rig: SwimmerRig, player: PlayerState, phase: number): void {
+  const pose = dropKickPose(phase);
+  const strikeRight = player.throwArm !== 'left';
+  const pitch = (thigh: THREE.Bone | null, angle: number): void => {
+    if (!thigh || Math.abs(angle) < 0.02) return;
+    _kickQ.setFromAxisAngle(_kickAxis, angle);
+    applyOffset(thigh, clipOf(rig, thigh), _kickQ);
+  };
+  pitch(strikeRight ? rig.thighR : rig.thighL, pose.strike);
+  pitch(strikeRight ? rig.thighL : rig.thighR, pose.tuck);
+  if (rig.hips) {
+    _kickQ.setFromAxisAngle(_yawAxis, pose.hip);
+    applyOffset(rig.hips, clipOf(rig, rig.hips), _kickQ);
+  }
+}
+
 function kickAngle(player: PlayerState, sim: Simulation): number {
   const visual = sim.kickVisual.playerId === player.id;
   if (visual && !sim.kickVisual.swinging && sim.kickVisual.power > 0.02) {
@@ -1242,6 +1312,11 @@ function kickAngle(player: PlayerState, sim: Simulation): number {
 }
 
 function applyKick(rig: SwimmerRig, player: PlayerState, sim: Simulation, stiffness: number, dt: number): void {
+  const drop = sim.dropKickPhase(player.id);
+  if (drop >= 0 && !driveAction(rig.kickDrop, drop, true)) {
+    applyDropKick(rig, player, drop);
+    return;
+  }
   springTo(rig.kickSpring, kickAngle(player, sim), stiffness, dt);
   const angle = rig.kickSpring.value;
   const lag = rig.legLag.value;

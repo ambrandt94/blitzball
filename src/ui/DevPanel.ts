@@ -334,6 +334,12 @@ export function defaultTunables(): Tunables {
     kickSpeed: 1.25,
     kickCurve: 0.5,
     kickWindup: 0.15,
+    throwWindup: 1,
+    throwBrace: 0.14,
+    throwRelease: 1,
+    throwLunge: 5,
+    kickDropTime: 0.7,
+    kickStrike: 0.62,
     kickPower: 18,
     kickSweet: 0.14,
     kickReach: 0.62,
@@ -687,7 +693,13 @@ export class DevPanel {
       this.range('Kick range', 'kickRange', 1, 1.8, 0.01);
       this.range('Kick speed', 'kickSpeed', 1, 1.8, 0.01);
       this.range('Kick curve', 'kickCurve', 0, 1, 0.01);
+      this.range('Throw wind-up', 'throwWindup', 0.6, 1.6, 0.02);
+      this.range('Throw brace', 'throwBrace', 0.05, 0.3, 0.01);
+      this.range('Throw release', 'throwRelease', 0.7, 1, 0.01);
+      this.range('Throw lunge', 'throwLunge', 0, 14, 0.5);
       this.range('Kick windup', 'kickWindup', 0, 0.45, 0.01);
+      this.range('Dropkick time', 'kickDropTime', 0.4, 1.2, 0.02);
+      this.range('Dropkick strike', 'kickStrike', 0.4, 0.85, 0.01);
       this.range('Kick power', 'kickPower', 6, 40, 0.5);
       this.range('Sweet-spot width', 'kickSweet', 0.04, 0.4, 0.01);
       this.range('Kick reach', 'kickReach', 0.25, 1.3, 0.01);

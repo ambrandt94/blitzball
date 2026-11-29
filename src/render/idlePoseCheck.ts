@@ -162,6 +162,8 @@ function restRig(idleSeparate: boolean): { group: THREE.Group; rig: SwimmerRig; 
     armLag: spring1(),
     legLag: spring1(),
     prevFacing: new THREE.Vector3(),
+    throwOverhand: null,
+    kickDrop: null,
   };
   return { group, rig, upper: upperR };
 }

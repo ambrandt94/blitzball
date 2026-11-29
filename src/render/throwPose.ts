@@ -27,24 +27,29 @@ export interface ThrowSample {
   palmZ: number;
 }
 
-const HOLD = { x: -0.16, y: 0.2, z: 0.5 };
-const LOW_WIND = { x: -0.22, y: 0.1, z: 0.36 };
-const HIGH_WIND = { x: -0.06, y: 0.52, z: 0.2 };
-const LOW_RELEASE = { x: -0.12, y: 0.18, z: 0.55 };
-const HIGH_RELEASE = { x: -0.04, y: 0.36, z: 0.58 };
-const LOW_FOLLOW = { x: -0.08, y: 0.14, z: 0.58 };
-const HIGH_FOLLOW = { x: 0.22, y: 0.24, z: 0.5 };
-const PASS_DIRECT = { x: -0.08, y: 0.22, z: 0.58 };
+/** Limbs snapped in, before the arm leaves the body. */
+const BRACE = { x: -0.14, y: 0.26, z: 0.16 };
+const BRACE_OFF = { x: 0.14, y: 0.26, z: 0.14 };
+const BRACE_POLE = { x: -0.35, y: 0.2, z: 0.05 };
+/** Ball behind the head, free arm reaching forward, back arched. */
+const COCK = { x: -0.04, y: 0.66, z: -0.46 };
+const COCK_OFF = { x: 0.2, y: 0.34, z: 0.68 };
+const COCK_POLE = { x: -0.12, y: 0.95, z: -0.9 };
+/** Forward lunge, throwing arm held toward the target. This is the release pose. */
+const LUNGE = { x: -0.02, y: 0.3, z: 0.74 };
+const LUNGE_OFF = { x: 0.18, y: 0.24, z: 0.58 };
+const LUNGE_POLE = { x: -0.08, y: 0.2, z: 0.88 };
+const FOLLOW = { x: 0.16, y: 0.16, z: 0.82 };
+const FOLLOW_OFF = { x: 0.22, y: 0.18, z: 0.28 };
+const FOLLOW_POLE = { x: 0.1, y: -0.05, z: 0.78 };
+const PASS_PUSH = { x: -0.08, y: 0.28, z: 0.58 };
+const PASS_OFF = { x: 0.16, y: 0.22, z: 0.34 };
+const PASS_POLE = { x: -0.2, y: 0.35, z: 0.45 };
 
-const LOW_OFF_W = { x: 0.18, y: 0.16, z: 0.28 };
-const HIGH_OFF_W = { x: 0.26, y: 0.4, z: 0.42 };
-const LOW_OFF_F = { x: 0.16, y: 0.14, z: 0.2 };
-const HIGH_OFF_F = { x: 0.22, y: 0.28, z: 0.08 };
-
-const LOW_POLE = { x: -0.5, y: -0.84, z: 0.18 };
-const HIGH_POLE = { x: -0.18, y: 0.88, z: -0.78 };
-const RELEASE_POLE = { x: -0.22, y: 0.42, z: 0.62 };
-const FOLLOW_POLE = { x: 0.12, y: -0.12, z: 0.72 };
+/** Where the overhand clock is the cocked pose, before the lunge. */
+export const OVERHAND_COCK = 0.52;
+/** The lunge is the end of the wind-up and the frame the ball leaves. */
+export const OVERHAND_RELEASE = 1;
 
 interface V3 {
   x: number;
@@ -83,9 +88,65 @@ export function throwPoseSeconds(power: number, pass = false): number {
   return pass ? 0.25 + 0.1 * p : 0.25 + 0.2 * p;
 }
 
+interface OverhandFrame {
+  hand: V3;
+  off: V3;
+  pole: V3;
+  yaw: number;
+  lean: number;
+  offWeight: number;
+}
+
+/** Brace, cock behind the head, then the lunge. `clock` is 0..1 across the wind-up. */
+export function overhandFrame(clock: number, pass: boolean): OverhandFrame {
+  const t = clamp01(clock);
+  const braceEnd = 0.14;
+  const cockAt = OVERHAND_COCK;
+  let hand: V3;
+  let off: V3;
+  let pole: V3;
+  let yaw: number;
+  let lean: number;
+  let offWeight: number;
+  if (pass) {
+    const u = smooth(t);
+    hand = lerp3(BRACE, PASS_PUSH, u);
+    off = lerp3(BRACE_OFF, PASS_OFF, u);
+    pole = lerp3(BRACE_POLE, PASS_POLE, u);
+    yaw = lerp(-0.04, -0.12, u);
+    lean = lerp(0.04, 0.08, u);
+    offWeight = 0.2;
+  } else if (t < braceEnd) {
+    hand = BRACE;
+    off = BRACE_OFF;
+    pole = BRACE_POLE;
+    yaw = -0.04;
+    lean = 0.06;
+    offWeight = 0.9;
+  } else if (t < cockAt) {
+    const u = smooth((t - braceEnd) / (cockAt - braceEnd));
+    hand = lerp3(BRACE, COCK, u);
+    off = lerp3(BRACE_OFF, COCK_OFF, u);
+    pole = lerp3(BRACE_POLE, COCK_POLE, u);
+    yaw = lerp(-0.04, -0.48, u);
+    lean = lerp(0.06, -0.42, u);
+    offWeight = 1;
+  } else {
+    const u = smooth((t - cockAt) / (1 - cockAt));
+    hand = lerp3(COCK, LUNGE, u);
+    off = lerp3(COCK_OFF, LUNGE_OFF, u);
+    pole = lerp3(COCK_POLE, LUNGE_POLE, u);
+    yaw = lerp(-0.48, 0.16, u);
+    lean = lerp(-0.42, 0.48, u);
+    offWeight = 0.95;
+  }
+  return { hand, off, pole, yaw, lean, offWeight };
+}
+
 /**
- * `release` < 0 is the charging windup. Otherwise it is how far the release
- * and follow-through have played, 0 at the let-go and 1 back in the stroke.
+ * `release` < 0 is the wind-up. `clock` is 0 at the brace and 1 on the lunge.
+ * Otherwise `release` is how far the follow-through has played, 0 on the lunge
+ * and 1 back in the stroke. Shot power does not change the wind-up shape.
  */
 export function sampleThrowPose(
   power: number,
@@ -94,55 +155,42 @@ export function sampleThrowPose(
   curveRight: number,
   curveUp: number,
   throwRight: boolean,
+  clock = power,
 ): ThrowSample {
   const shaped = smooth(clamp01(power));
-  const shown = pass ? shaped * 0.42 : shaped;
   const cr = Math.max(-1, Math.min(1, curveRight));
   const cu = Math.max(-1, Math.min(1, curveUp));
-  const curveAmount = 0.35 + 0.65 * shown;
+  const curveAmount = pass ? 0.25 : 0.35 + 0.65 * shaped;
+  const frame = overhandFrame(release < 0 ? clock : OVERHAND_RELEASE, pass);
 
-  const wind = lerp3(LOW_WIND, HIGH_WIND, shown);
-  const through = lerp3(LOW_RELEASE, HIGH_RELEASE, shown);
-  const follow = lerp3(LOW_FOLLOW, HIGH_FOLLOW, shown);
-  const windup = pass ? lerp3(wind, PASS_DIRECT, 0.62) : wind;
-  const depth = pass ? 0.22 + 0.4 * shown : 0.3 + 0.7 * shown;
-  const cocked = lerp3(HOLD, windup, depth);
-
-  let hand = cocked;
-  let off = lerp3(LOW_OFF_W, HIGH_OFF_W, shown);
-  let pole = lerp3(LOW_POLE, HIGH_POLE, shown);
-  let yaw = lerp(-0.06, -0.42, shown) * (pass ? 0.4 : 1);
-  let lean = lerp(0.0, -0.14, shown) * (pass ? 0.35 : 1);
+  let hand = frame.hand;
+  let off = frame.off;
+  let pole = frame.pole;
+  let yaw = frame.yaw;
+  let lean = frame.lean;
   let armWeight = 1;
-  let offWeight = pass ? 0.16 : lerp(0.1, 1, shown);
+  let offWeight = frame.offWeight;
 
   if (release >= 0) {
     const t = clamp01(release);
-    const snapEnd = 0.4;
-    const followEnd = 0.74;
-    const offFollow = lerp3(LOW_OFF_F, HIGH_OFF_F, shown);
-    if (t < snapEnd) {
-      const u = smooth(t / snapEnd);
-      hand = lerp3(cocked, through, u);
-      off = lerp3(off, lerp3(LOW_OFF_F, HIGH_OFF_F, shown * 0.35), u);
-      pole = lerp3(pole, RELEASE_POLE, u);
-      yaw = lerp(yaw, lerp(0.02, 0.16, shown), u);
-      lean = lerp(lean, lerp(0.02, 0.1, shown), u);
-    } else if (t < followEnd) {
-      const u = smooth((t - snapEnd) / (followEnd - snapEnd));
-      hand = lerp3(through, follow, u);
-      off = lerp3(lerp3(LOW_OFF_W, HIGH_OFF_W, shown), offFollow, u);
-      pole = lerp3(RELEASE_POLE, FOLLOW_POLE, u);
-      yaw = lerp(lerp(0.02, 0.16, shown), lerp(0.06, 0.34, shown), u);
-      lean = lerp(lerp(0.02, 0.1, shown), lerp(0.04, 0.22, shown), u);
+    const followEnd = 0.72;
+    if (t < followEnd) {
+      const u = smooth(t / followEnd);
+      const reach = lerp3(LUNGE, FOLLOW, pass ? u * 0.35 : u);
+      hand = lerp3(frame.hand, reach, u);
+      off = lerp3(frame.off, FOLLOW_OFF, u);
+      pole = lerp3(frame.pole, FOLLOW_POLE, u);
+      yaw = lerp(frame.yaw, pass ? 0.08 : 0.28, u);
+      lean = lerp(frame.lean, pass ? 0.1 : 0.22, u);
     } else {
       const u = smooth((t - followEnd) / (1 - followEnd));
-      hand = follow;
-      off = offFollow;
+      hand = pass ? lerp3(PASS_PUSH, FOLLOW, 0.35) : FOLLOW;
+      off = FOLLOW_OFF;
       pole = FOLLOW_POLE;
-      yaw = lerp(0.06, 0.34, shown);
-      lean = lerp(0.04, 0.22, shown);
+      yaw = pass ? 0.08 : 0.28;
+      lean = pass ? 0.1 : 0.22;
       armWeight = 1 - u;
+      offWeight *= armWeight;
     }
   }
 

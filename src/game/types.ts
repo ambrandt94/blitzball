@@ -231,6 +231,18 @@ export interface Tunables {
   kickCurve: number;
   /** Extra seconds after release before the foot meets the ball. */
   kickWindup: number;
+  /** Seconds from the shot press to the overhand release frame. */
+  throwWindup: number;
+  /** Opening of that wind-up: limbs snap in and drift dies. */
+  throwBrace: number;
+  /** Fraction of the wind-up where the ball leaves, on the lunge. */
+  throwRelease: number;
+  /** Forward speed added along the aim when the overhand releases. */
+  throwLunge: number;
+  /** Seconds from the kick press to the end of the dropkick. */
+  kickDropTime: number;
+  /** Fraction of the dropkick where the straight leg meets the ball. */
+  kickStrike: number;
   /** Metres per second added to a fully charged clean strike. */
   kickPower: number;
   /** How wide the clean part of the swing is, in swing-phase units. */
