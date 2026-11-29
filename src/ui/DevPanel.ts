@@ -262,6 +262,7 @@ export function defaultTunables(): Tunables {
     fumbleSpeed: 48,
     deflectStrength: 28,
     holdLag: BALL.holdLag,
+    ballRadius: BALL.radius,
     playerAccel: PLAYER.accel,
     playerMaxSpeed: PLAYER.maxSpeed,
     sprintMult: PLAYER.sprintMult,
@@ -839,6 +840,7 @@ export class DevPanel {
       this.range('Fumble speed', 'fumbleSpeed', 16, 90, 1);
       this.range('Deflect strength', 'deflectStrength', 6, 70, 1);
       this.range('Hold lag', 'holdLag', 2, 20, 0.1);
+      this.range('Ball radius', 'ballRadius', 0.06, 0.35, 0.005);
       this.range('Pass speed', 'passSpeed', 12, 80, 1);
       this.range('Ball drag', 'ballDrag', 0.2, 3, 0.05);
     });

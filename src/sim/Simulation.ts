@@ -1755,7 +1755,7 @@ export class Simulation {
    */
   private separateBallFromPlayers(): void {
     if (this.ball.possession !== 'free' || this.ball.arc) return;
-    const sep = PLAYER.radius + BALL.radius;
+    const sep = PLAYER.radius + this.ballRadius();
     const restitution = 0.62;
     for (const player of this.players) {
       if (!player.active) continue;
@@ -2243,12 +2243,12 @@ export class Simulation {
     return THREE.MathUtils.clamp(
       this.tunables.arcAimDistance * dragScale * delivery + this.aimDistanceBias,
       SHOT_ARC.minRange,
-      ARENA_RADIUS - BALL.radius - 0.5,
+      ARENA_RADIUS - this.ballRadius() - 0.5,
     );
   }
 
   private markerLimit(): number {
-    return ARENA_RADIUS - BALL.radius - 0.3;
+    return ARENA_RADIUS - this.ballRadius() - 0.3;
   }
 
   /**
@@ -2932,7 +2932,7 @@ export class Simulation {
   }
 
   private scriptArc(player: PlayerState, spec: AiDelivery, fromFoot: boolean): void {
-    const limit = ARENA_RADIUS - BALL.radius - 0.35;
+    const limit = ARENA_RADIUS - this.ballRadius() - 0.35;
     const aim = spec.point.clone().sub(fromFoot ? this.ball.position : player.position);
     if (aim.lengthSq() < 1e-8) aim.copy(player.facing);
     else aim.normalize();
@@ -3065,8 +3065,18 @@ export class Simulation {
 
   /** Put a released ball just outside the body along `aim` so the carrier doesn't block it. */
   private placeRelease(player: PlayerState, aim: THREE.Vector3): void {
-    const gap = PLAYER.radius + BALL.radius + 0.2;
+    const gap = PLAYER.radius + this.ballRadius() + 0.2;
     this.ball.position.copy(player.position).addScaledVector(aim, gap);
+  }
+
+  /**
+   * Visual size, collision, the goal rim, and the palm socket all use this.
+   * The settings slider is the one radius.
+   */
+  ballRadius(): number {
+    const r = this.tunables.ballRadius;
+    if (!Number.isFinite(r)) return BALL.radius;
+    return THREE.MathUtils.clamp(r, 0.05, 0.4);
   }
 
   /**
@@ -3258,7 +3268,7 @@ export class Simulation {
     for (let i = 0; i < 18; i++) {
       vel.multiplyScalar(Math.exp(-this.tunables.ballDrag * (1 / 30)));
       pos.addScaledVector(vel, 1 / 30);
-      const hit = resolveSphereWall(pos.clone(), vel.clone(), BALL.radius, {
+      const hit = resolveSphereWall(pos.clone(), vel.clone(), this.ballRadius(), {
         escapeSpeed: this.tunables.wallEscapeSpeed,
         escapeAngle: this.tunables.wallEscapeAngle,
         allowEscape: false,
@@ -3327,7 +3337,7 @@ export class Simulation {
     this.breachTime = Math.max(0, this.breachTime - dt);
     if (this.breachTime > 0) return;
     const n = this.breachNormal;
-    this.ball.position.copy(n).multiplyScalar(Math.max(2, ARENA_RADIUS - BALL.radius - 1.15));
+    this.ball.position.copy(n).multiplyScalar(Math.max(2, ARENA_RADIUS - this.ballRadius() - 1.15));
     this.ball.velocity.copy(n).multiplyScalar(-18);
     this.ball.arc = null;
     this.ball.claimLock = Math.max(this.ball.claimLock, 0.45);
@@ -3338,7 +3348,7 @@ export class Simulation {
   }
 
   private noteShellProximity(): void {
-    const limit = ARENA_RADIUS - BALL.radius;
+    const limit = ARENA_RADIUS - this.ballRadius();
     const gap = limit - this.ball.position.length();
     const pocket = inGoalPocket(this.ball.position) || this.goalCelebrate > 0;
     this.nearShell = pocket || this.ball.possession === 'held' ? 0 : THREE.MathUtils.clamp(1 - gap / 3.4, 0, 1);
@@ -3356,7 +3366,7 @@ export class Simulation {
       if (inGoalPocket(this.ball.position)) containInNet(this.ball.position, this.ball.velocity);
       return;
     }
-    const rim = resolveGoalRim(this.ball.position, this.ball.velocity);
+    const rim = resolveGoalRim(this.ball.position, this.ball.velocity, this.ballRadius());
     if (rim) {
       this.impactPulse = 1;
       this.splashBurst = Math.max(this.splashBurst, 12);
@@ -3365,7 +3375,7 @@ export class Simulation {
       return;
     }
 
-    const hit = resolveSphereWall(this.ball.position, this.ball.velocity, BALL.radius, {
+    const hit = resolveSphereWall(this.ball.position, this.ball.velocity, this.ballRadius(), {
       escapeSpeed: this.tunables.wallEscapeSpeed,
       escapeAngle: this.tunables.wallEscapeAngle,
       allowEscape: true,
@@ -3435,12 +3445,12 @@ export class Simulation {
     }
     const pos = quadraticPoint(this.tmp.holdTarget, arc.p0, arc.p1, arc.p2, t);
     quadraticVelocity(this.ball.velocity, arc.p0, arc.p1, arc.p2, t, arc.duration);
-    if (receiver?.active && pos.distanceTo(receiver.position) < PLAYER.radius + BALL.radius + 0.55) {
+    if (receiver?.active && pos.distanceTo(receiver.position) < PLAYER.radius + this.ballRadius() + 0.55) {
       this.ball.position.copy(pos);
       this.deliverToTeammate(receiver);
       return false;
     }
-    const limit = ARENA_RADIUS - BALL.radius;
+    const limit = ARENA_RADIUS - this.ballRadius();
     const outsideGlass = pos.length() > limit && !inGoalPocket(pos);
     const blocked =
       outsideGlass ||
@@ -3448,7 +3458,7 @@ export class Simulation {
         if (!p.active) return false;
         if (p.id === this.ball.lastOwnerId && arc.elapsed < 0.22) return false;
         if (p.id === arc.receiverId) return false;
-        return p.position.distanceTo(pos) < PLAYER.radius + BALL.radius;
+        return p.position.distanceTo(pos) < PLAYER.radius + this.ballRadius();
       });
     this.ball.position.copy(pos);
     if (blocked) {
@@ -3470,7 +3480,7 @@ export class Simulation {
     this.ball.position.addScaledVector(dir, step);
     arc.carryLeft -= step;
     this.ball.velocity.copy(dir).multiplyScalar(speed);
-    const inside = this.ball.position.length() <= ARENA_RADIUS - BALL.radius + 0.4 || inGoalPocket(this.ball.position);
+    const inside = this.ball.position.length() <= ARENA_RADIUS - this.ballRadius() + 0.4 || inGoalPocket(this.ball.position);
     if (arc.carryLeft > 0.04 && inside) return true;
     this.ball.arc = null;
     return false;
@@ -3624,7 +3634,7 @@ export class Simulation {
     if (fromPalm) this.stickBallToHand(target);
     this.releaseBall(fly);
     if (!fromPalm) {
-      this.ball.position.copy(target.position).addScaledVector(tackleDir, PLAYER.radius + BALL.radius + 0.4);
+      this.ball.position.copy(target.position).addScaledVector(tackleDir, PLAYER.radius + this.ballRadius() + 0.4);
     }
     this.ball.claimLock = 0.45;
     target.actionPose = 'none';
@@ -3791,7 +3801,7 @@ export class Simulation {
     }
     const dt = 1 / 30;
     const drag = Math.exp(-Math.max(0, this.tunables.ballDrag) * dt);
-    const limit = ARENA_RADIUS - BALL.radius;
+    const limit = ARENA_RADIUS - this.ballRadius();
     for (let i = 0; i < 72; i++) {
       if (vel.lengthSq() < 2.25) break;
       vel.multiplyScalar(drag);

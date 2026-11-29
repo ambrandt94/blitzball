@@ -31,6 +31,7 @@ import { createSwimmer } from './swimmer';
 import {
   attachForgeSwimmer,
   prepareSwimmerTemplate,
+  palmSocketLocal,
   readCarrierPalm,
   releaseSwimmerRig,
   replaceSwimmerModel,
@@ -146,6 +147,7 @@ export class SceneView {
   private bodyZ = new THREE.Vector3();
   private bodyBasis = new THREE.Matrix4();
   private palmPoint = new THREE.Vector3();
+  private handScale = new THREE.Vector3();
   private pulse = 0;
   private water!: WaterRig;
   private trails!: BubblePool;
@@ -188,7 +190,7 @@ export class SceneView {
   private cssWidth = 1;
   private cssHeight = 1;
   private fogTick = 0;
-  private shot: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | null = null;
+  private shot: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | 'held' | null = null;
   private aiIntentLine!: THREE.LineSegments;
   private aiIntentPositions = new Float32Array(8 * 2 * 3);
 
@@ -214,7 +216,15 @@ export class SceneView {
     this.pipBlue = makePipTexture('#2b9fff', '#0a2030', 'B');
 
     const shot = new URLSearchParams(location.search).get('shot');
-    if (shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play') {
+    if (
+      shot === 'wide' ||
+      shot === 'inside' ||
+      shot === 'ball' ||
+      shot === 'windup' ||
+      shot === 'bank' ||
+      shot === 'play' ||
+      shot === 'held'
+    ) {
       this.shot = shot;
     }
     if (this.shot || shot?.startsWith('catch-')) {
@@ -1001,7 +1011,7 @@ export class SceneView {
         updateSwimmerRig(rig, mesh, p, sim, dt);
         // After the mixer and the pose offsets, so the ball sits in the palm
         // for this frame and the sim releases from that same point.
-        sim.setCarryPalm(p.id, readCarrierPalm(rig, p, this.palmPoint));
+        sim.setCarryPalm(p.id, readCarrierPalm(rig, p, this.palmPoint, sim.ballRadius()));
       } else {
         this.poseLimbs(mesh, p, sim, dt);
         sim.clearCarryPalm(p.id);
@@ -1048,10 +1058,10 @@ export class SceneView {
       this.syncCatchReadyMark(mesh, p.catchReady);
     }
 
-    this.ballPivot.position.copy(sim.ball.position);
+    this.placeBall(sim);
     this.bubbleUp.copy(authoritativeUp(sim.tunables.goalAxisUp));
     this.spinBall(sim, dt);
-    if (this.shot === 'ball' && sim.ball.velocity.length() < 0.2) {
+    if (this.ballPivot.parent === this.scene && this.shot === 'ball' && sim.ball.velocity.length() < 0.2) {
       this.ballPivot.rotation.set(0.22, 0.62, 0.05);
     }
     this.ballHalo.position.copy(sim.ball.position);
@@ -1154,7 +1164,33 @@ export class SceneView {
       this.camera.position.set(132, 10, 30);
       this.camera.lookAt(0, -10, -6);
       this.camera.fov = 64;
-    } else if (this.shot === 'windup' || this.shot === 'bank') {
+    } else if (this.shot === 'held') {
+      // Behind the swimmer, a little above, the angle of a chase shot while holding.
+      this.camera.position.set(-0.35, 1.55, -2.7);
+      this.camera.lookAt(0.05, 0.72, 0.15);
+      this.camera.fov = 34;
+      this.shotMarker.visible = false;
+      this.catchBeacon.visible = false;
+      this.pip.visible = false;
+      this.ballRing.visible = false;
+      this.ballHalo.visible = false;
+      this.scene.traverse((obj) => {
+        if (obj.name === 'youRing' || obj.name === 'carrierRing' || obj.name === 'catchReadyMark') obj.visible = false;
+      });
+    } else if (this.shot === 'windup') {
+      // Side-front, so the cocked right hand and the ball beside the head are in frame.
+      this.camera.position.set(2.35, 1.25, 1.15);
+      this.camera.lookAt(0, 0.55, 0.05);
+      this.camera.fov = 36;
+      this.shotMarker.visible = false;
+      this.catchBeacon.visible = false;
+      this.pip.visible = false;
+      this.ballRing.visible = false;
+      this.ballHalo.visible = false;
+      this.scene.traverse((obj) => {
+        if (obj.name === 'youRing' || obj.name === 'carrierRing' || obj.name === 'catchReadyMark') obj.visible = false;
+      });
+    } else if (this.shot === 'bank') {
       this.camera.position.set(2.15, 1.05, 3.15);
       this.camera.lookAt(0, 0.28, 0.05);
       this.camera.fov = 32;
@@ -1217,6 +1253,35 @@ export class SceneView {
     this.splashRing.scale.setScalar(scale);
     this.splashMat.opacity = Math.min(0.95, 0.12 + sim.nearShell * 0.4 + sim.impactPulse * 0.55);
     this.splashMat.color.setHex(sim.breachTime > 0 ? 0xfff2c4 : 0xdff8ff);
+  }
+
+  /**
+   * While someone holds it, the mesh is a child of that hand bone and the
+   * socket offset keeps it in the palm. A loose ball sits on the sim position.
+   * The pivot scale counters the swimmer's scale so the world radius matches.
+   */
+  private placeBall(sim: Simulation): void {
+    const radius = sim.ballRadius();
+    const fit = radius / BALL.radius;
+    const heldId = sim.ball.possession === 'held' ? sim.ball.ownerId : null;
+    const owner = heldId !== null ? sim.players[heldId] : undefined;
+    const mesh = owner ? this.playerMeshes.get(owner.id) : undefined;
+    const rig = mesh ? swimmerRig(mesh) : null;
+    const right = !owner || owner.throwArm !== 'left';
+    const hand = rig ? (right ? rig.handR : rig.handL) : null;
+    if (hand) {
+      if (this.ballPivot.parent !== hand) hand.attach(this.ballPivot);
+      hand.getWorldScale(this.handScale);
+      const scale = Math.max(1e-4, Math.abs(this.handScale.x));
+      palmSocketLocal(right, radius, scale, this.ballPivot.position);
+      this.ballPivot.scale.setScalar(fit / scale);
+    } else {
+      if (this.ballPivot.parent !== this.scene) this.scene.attach(this.ballPivot);
+      this.ballPivot.position.copy(sim.ball.position);
+      this.ballPivot.scale.setScalar(fit);
+    }
+    this.ballHalo.scale.setScalar(fit);
+    this.ballRing.scale.setScalar(fit);
   }
 
   private spinBall(sim: Simulation, dt: number): void {
@@ -1352,7 +1417,7 @@ export class SceneView {
     const heldBall = sim.ball.possession === 'held';
     const ballRate = ballSpeed > 1.2 ? (heldBall ? 8 : 14 + intensity * 28 + turning * 36) : 0;
     this.bubbleAcc += ballRate * dt;
-    this.emitOrigin.copy(sim.ball.position).addScaledVector(dir, -BALL.radius * 1.4);
+    this.emitOrigin.copy(sim.ball.position).addScaledVector(dir, -sim.ballRadius() * 1.4);
     const behind = this.spinAxis.copy(dir).multiplyScalar(-1);
     while (this.bubbleAcc >= 1) {
       this.trails.emit({

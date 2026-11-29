@@ -110,7 +110,7 @@ export class Game {
   private goalBanner: HTMLElement | null;
   private lastThrowFeedback = 0;
   private audioCtx: AudioContext | null = null;
-  private shotMode: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | 'catch' | null = null;
+  private shotMode: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | 'held' | 'catch' | null = null;
 
   constructor(app: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -129,6 +129,7 @@ export class Game {
       shotName === 'windup' ||
       shotName === 'bank' ||
       shotName === 'play' ||
+      shotName === 'held' ||
       (shotName?.startsWith('catch-') ?? false);
     if (!devQuery && !shotLaunch) this.tunables.showDebugStats = false;
     this.dev = new DevPanel(
@@ -226,12 +227,19 @@ export class Game {
       shot === 'windup' ||
       shot === 'bank' ||
       shot === 'play' ||
+      shot === 'held' ||
       (shot?.startsWith('catch-') ?? false)
     ) {
       const mode =
         shot?.startsWith('catch-')
           ? 'catch'
-          : shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play'
+          : shot === 'wide' ||
+              shot === 'inside' ||
+              shot === 'ball' ||
+              shot === 'windup' ||
+              shot === 'bank' ||
+              shot === 'play' ||
+              shot === 'held'
             ? shot
             : null;
       this.shotMode = mode;
@@ -240,7 +248,7 @@ export class Game {
       if (hud) hud.style.display = 'none';
       const dev = document.getElementById('dev-panel');
       if (dev) dev.style.display = 'none';
-      if (shot === 'windup' || shot === 'bank') this.poseStill();
+      if (shot === 'windup' || shot === 'bank' || shot === 'held') this.poseStill();
       if (shot?.startsWith('catch-')) this.poseCatch(shot);
     }
 
@@ -351,19 +359,22 @@ export class Game {
     human.velocity.set(0, 0, 0);
     human.facing.set(0, 0, 1);
     human.up.set(0, 1, 0);
-    human.actionPose = this.shotMode === 'windup' ? 'hold' : 'none';
+    human.actionPose = this.shotMode === 'windup' || this.shotMode === 'held' ? 'hold' : 'none';
     human.actionPoseTime = 0.2;
     this.sim.kickoffLock = 0;
     this.sim.strafing = this.shotMode === 'windup';
-    if (this.shotMode === 'windup') {
+    if (this.shotMode === 'windup' || this.shotMode === 'held') {
       human.hasBall = true;
       this.sim.ball.possession = 'held';
       this.sim.ball.ownerId = human.id;
       this.sim.ball.position.set(0, 0.2, 0.7);
-      this.sim.charge.active = true;
-      this.sim.charge.kind = 'shoot';
-      this.sim.charge.amount = 0.85;
-      this.sim.shotAim.active = true;
+      if (this.shotMode === 'windup') {
+        this.sim.charge.active = true;
+        this.sim.charge.kind = 'shoot';
+        // The clip holds the ball behind the head from 0.3s to 0.45s. 0.36 is that cock.
+        this.sim.charge.amount = 0.36;
+        this.sim.shotAim.active = true;
+      }
     } else {
       human.hasBall = false;
       human.velocity.set(16, 2, 5);
