@@ -6,7 +6,13 @@ import type { PlayerState } from '../game/types';
 import type { Simulation } from '../sim/Simulation';
 import { authoritativeUp } from '../sim/math';
 import { TEAM } from './swimmer';
-import { KICK_DROP_CLIP, THROW_OVERHAND_CLIP, actionClip } from './actionClips';
+import {
+  KICK_DROP_CLIP,
+  KICK_DROP_MOVE,
+  THROW_OVERHAND_CLIP,
+  THROW_OVERHAND_MOVE,
+  actionClip,
+} from './actionClips';
 import { sampleThrowPose } from './throwPose';
 import { dropKickPose } from '../sim/kick';
 
@@ -286,18 +292,27 @@ function optionalClip(
   return action;
 }
 
-/** Play a Forge clip across `phase` 0..1. Returns false when the wardrobe has no such clip. */
-function driveAction(action: THREE.AnimationAction | null, phase: number, on: boolean): boolean {
-  if (!action) return false;
+/**
+ * Play a one-shot across `phase` 0..1. The last 0.2 s crossfades back to Float.
+ * Returns the clip weight, or 0 when this action is absent or idle.
+ */
+function driveAction(action: THREE.AnimationAction | null, phase: number, on: boolean): number {
+  if (!action) return 0;
+  action.setLoop(THREE.LoopOnce, 1);
+  action.clampWhenFinished = true;
   if (!on) {
     action.setEffectiveWeight(0);
-    return false;
+    return 0;
   }
   const duration = Math.max(0.05, action.getClip().duration);
+  const time = THREE.MathUtils.clamp(phase, 0, 1) * duration;
+  const remain = duration - time;
+  const weight = remain >= 0.2 ? 1 : Math.max(0, remain / 0.2);
   action.play();
-  action.setEffectiveWeight(1);
-  action.time = THREE.MathUtils.clamp(phase, 0, 1) * duration;
-  return true;
+  action.enabled = true;
+  action.setEffectiveWeight(weight);
+  action.time = Math.min(time, Math.max(0, duration - 1e-4));
+  return weight;
 }
 
 function materialList(mesh: THREE.Mesh): THREE.Material[] {
@@ -999,6 +1014,8 @@ function solveArm(
  * posture pitches only the visual rig so the camera aim is unchanged.
  * Gameplay poses are bone offsets after the mixer, so the throw arms still win.
  */
+let kitMovesNoted = false;
+
 export function updateSwimmerRig(
   rig: SwimmerRig,
   group: THREE.Group,
@@ -1006,6 +1023,16 @@ export function updateSwimmerRig(
   sim: Simulation,
   dt: number,
 ): void {
+  if (!kitMovesNoted && rig.throwOverhand && rig.kickDrop) {
+    kitMovesNoted = true;
+    sim.noteKitMoves({
+      throwDuration: THROW_OVERHAND_MOVE.duration,
+      throwRelease: THROW_OVERHAND_MOVE.release,
+      kickDuration: KICK_DROP_MOVE.duration,
+      kickDrop: KICK_DROP_MOVE.drop,
+      kickContact: KICK_DROP_MOVE.contact,
+    });
+  }
   const tun = sim.tunables;
   const stiffness = Math.max(0.5, tun.blendStiffness);
   // Kit refits call stopAllAction. Restart the loops or the skeleton stays
@@ -1065,8 +1092,9 @@ export function updateSwimmerRig(
   throwLive.curveUp = rig.curveUpShown;
   throwLive.throwRight = player.throwArm !== 'left';
   const kickPhase = sim.dropKickPhase(player.id);
-  throwLive.clip = driveAction(rig.throwOverhand, throwLive.clock, throwing && !throwLive.pass);
-  driveAction(rig.kickDrop, kickPhase, kickPhase >= 0);
+  const throwWeight = driveAction(rig.throwOverhand, throwLive.clock, throwing && !throwLive.pass);
+  const kickWeight = driveAction(rig.kickDrop, Math.max(0, kickPhase), kickPhase >= 0);
+  throwLive.clip = throwWeight > 0;
 
   const aiming = wantsAimPosture({
     human: humanThrow,
@@ -1099,10 +1127,11 @@ export function updateSwimmerRig(
   rig.swim.setEffectiveWeight(rig.swimWeight);
   rig.tread.setEffectiveWeight(rig.wTread.value / weightSum);
   if (rig.idle) rig.idle.setEffectiveWeight(rig.wIdle.value / weightSum);
-  if (throwLive.clip || (kickPhase >= 0 && rig.kickDrop)) {
+  const oneShot = Math.max(throwWeight, kickWeight);
+  if (oneShot > 0) {
     rig.swim.setEffectiveWeight(0);
     rig.tread.setEffectiveWeight(0);
-    if (rig.idle) rig.idle.setEffectiveWeight(0);
+    if (rig.idle) rig.idle.setEffectiveWeight(1 - oneShot);
   }
   const amount = tun.swimAnim ? tun.swimAnimAmount / Math.max(0.05, PLAYER.swimAnimAmount) : 0;
   const strokeTarget = tun.swimAnim ? tun.swimAnimRate * (0.35 + 1.05 * speed01) * amount : 0;
@@ -1313,8 +1342,8 @@ function kickAngle(player: PlayerState, sim: Simulation): number {
 
 function applyKick(rig: SwimmerRig, player: PlayerState, sim: Simulation, stiffness: number, dt: number): void {
   const drop = sim.dropKickPhase(player.id);
-  if (drop >= 0 && !driveAction(rig.kickDrop, drop, true)) {
-    applyDropKick(rig, player, drop);
+  if (drop >= 0) {
+    if (!rig.kickDrop) applyDropKick(rig, player, drop);
     return;
   }
   springTo(rig.kickSpring, kickAngle(player, sim), stiffness, dt);

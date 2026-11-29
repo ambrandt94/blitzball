@@ -161,7 +161,15 @@ export class Simulation {
   private kickSquared = false;
   private kickRecover = 0;
   /** Timed overhand. The ball leaves on the lunge, not on the button-up frame. */
-  private overhand = { active: false, time: 0, committed: false };
+  private overhand = { active: false, time: 0, committed: false, fired: false };
+  /** Clip event times, set when the Forge kit has ThrowOverhand and KickDrop. */
+  private kitMove: {
+    throwDuration: number;
+    throwRelease: number;
+    kickDuration: number;
+    kickDrop: number;
+    kickContact: number;
+  } | null = null;
   /**
    * Held-ball dropkick on the kick key. The ball is tossed in front and met
    * by the straight leg. Loose balls do not start this.
@@ -1560,7 +1568,7 @@ export class Simulation {
       }
     } else {
       if (!this.kickSwing.active && (this.shotAim.active || this.charge.active)) this.clearShotAim();
-      this.updateLooseKick(human, intent, dt);
+      if (!this.dropKick.active) this.updateLooseKick(human, intent, dt);
     }
   }
 
@@ -1919,6 +1927,7 @@ export class Simulation {
     this.power.reset();
     this.overhand.active = false;
     this.overhand.committed = false;
+    this.overhand.fired = false;
     this.charge = { active: false, kind: null, amount: 0 };
     this.chargeGhost = [];
     this.pullBand.visible = false;
@@ -2047,18 +2056,52 @@ export class Simulation {
     this.overhand.committed = true;
   }
 
+  /**
+   * The wardrobe loaded ThrowOverhand and KickDrop. Their event times replace
+   * the procedural clock. Without this, the bone pose stays the fallback.
+   */
+  noteKitMoves(moves: {
+    throwDuration: number;
+    throwRelease: number;
+    kickDuration: number;
+    kickDrop: number;
+    kickContact: number;
+  }): void {
+    this.kitMove = moves;
+  }
+
   /** 0 at the brace, 1 on the lunge. -1 when this is not an overhand wind-up. */
   throwClock(): number {
-    if (!this.overhand.active || this.charge.kind === 'kick') return -1;
-    const total = Math.max(0.3, this.tunables.throwWindup);
+    if (!this.overhand.active || (this.charge.kind === 'kick' && !this.overhand.fired)) return -1;
+    const total = this.throwSpan();
     return THREE.MathUtils.clamp(this.overhand.time / total, 0, 1);
   }
 
   /** 0 at the brace, 1 after the strike. -1 when this player is not dropkicking. */
   dropKickPhase(playerId: number): number {
     if (!this.dropKick.active || this.dropKick.playerId !== playerId) return -1;
-    const total = Math.max(0.3, this.tunables.kickDropTime);
+    const total = this.kickSpan();
     return THREE.MathUtils.clamp(this.dropKick.time / total, 0, 1);
+  }
+
+  private throwSpan(): number {
+    return this.kitMove?.throwDuration ?? Math.max(0.3, this.tunables.throwWindup);
+  }
+
+  private throwReleaseAt(): number {
+    if (this.kitMove) return this.kitMove.throwRelease;
+    return this.throwSpan() * THREE.MathUtils.clamp(this.tunables.throwRelease, 0.55, 1);
+  }
+
+  private kickSpan(): number {
+    return this.kitMove?.kickDuration ?? Math.max(0.3, this.tunables.kickDropTime);
+  }
+
+  /** While the button is charging, creep toward the event, then wait on it. */
+  private chargeStep(time: number, gate: number, holding: boolean, power: number, dt: number): number {
+    if (!this.kitMove || !holding || power >= 0.98) return dt;
+    if (time >= gate - 0.04) return 0;
+    return dt * 0.4;
   }
 
   private poseBracing(playerId: number): boolean {
@@ -2070,18 +2113,34 @@ export class Simulation {
 
   private tickOverhand(human: PlayerState, dt: number): void {
     if (!this.overhand.active) return;
+    const total = this.throwSpan();
+    if (this.overhand.fired) {
+      this.overhand.time = Math.min(total, this.overhand.time + dt);
+      human.windupKind = 'shoot';
+      human.windup = this.overhand.time / total;
+      if (this.overhand.time >= total - 1e-4) {
+        this.overhand.active = false;
+        if (human.windupKind === 'shoot') {
+          human.windupKind = 'none';
+          human.windup = 0;
+        }
+      }
+      return;
+    }
     if (this.charge.kind === 'kick' || !human.hasBall) {
       this.overhand.active = false;
       this.overhand.committed = false;
       return;
     }
-    const total = Math.max(0.3, this.tunables.throwWindup);
-    this.overhand.time = Math.min(total, this.overhand.time + dt);
+    const releaseAt = this.throwReleaseAt();
+    const holding = !this.overhand.committed;
+    const step = this.chargeStep(this.overhand.time, releaseAt, holding, this.charge.amount, dt);
+    this.overhand.time = Math.min(holding ? releaseAt : total, this.overhand.time + step);
     human.windupKind = 'shoot';
     human.windup = this.overhand.time / total;
-    const release = THREE.MathUtils.clamp(this.tunables.throwRelease, 0.55, 1);
-    if (!this.overhand.committed || this.overhand.time < total * release - 1e-4) return;
-    this.overhand.active = false;
+    if (!this.overhand.committed || this.overhand.time < releaseAt - 1e-4) return;
+    this.overhand.fired = true;
+    if (!this.kitMove) this.overhand.active = false;
     const aim = this.lockedAim;
     if (aim.lengthSq() > 1e-6) {
       human.velocity.addScaledVector(aim.clone().normalize(), Math.max(0, this.tunables.throwLunge));
@@ -2104,7 +2163,7 @@ export class Simulation {
       this.dropKick.aim.copy(aim.lengthSq() > 1e-6 ? aim : human.facing);
       if (this.dropKick.aim.lengthSq() > 1e-8) this.dropKick.aim.normalize();
       else this.dropKick.aim.set(0, 0, 1);
-      this.playPose(human, 'kick', Math.max(0.3, this.tunables.kickDropTime));
+      this.playPose(human, 'kick', this.kickSpan());
       this.match.statusMessage = 'Dropkick';
     }
     if (intent.kickHeld && !this.dropKick.committed) {
@@ -2114,21 +2173,27 @@ export class Simulation {
       this.dropKick.committed = true;
     }
     human.windupKind = 'kick';
-    const total = Math.max(0.3, this.tunables.kickDropTime);
-    human.windup = THREE.MathUtils.clamp(this.dropKick.time / total, 0, 1);
-    void dt;
+    human.windup = THREE.MathUtils.clamp(this.dropKick.time / this.kickSpan(), 0, 1);
   }
 
   private tickDropKick(human: PlayerState, dt: number): void {
     if (!this.dropKick.active) return;
-    const total = Math.max(0.3, this.tunables.kickDropTime);
-    this.dropKick.time += dt;
+    const total = this.kickSpan();
+    const dropAt = this.kitMove ? this.kitMove.kickDrop : total * 0.22;
+    const contactAt = this.kitMove
+      ? this.kitMove.kickContact
+      : total * THREE.MathUtils.clamp(this.tunables.kickStrike, 0.4, 0.9);
+    const holding = !this.dropKick.committed;
+    const step = this.chargeStep(this.dropKick.time, contactAt, holding, this.dropKick.power, dt);
+    this.dropKick.time = Math.min(holding ? contactAt : total, this.dropKick.time + step);
     const phase = this.dropKick.time / total;
     human.windupKind = 'kick';
     human.windup = THREE.MathUtils.clamp(phase, 0, 1);
-    if (!this.dropKick.tossed && phase >= 0.22) this.tossDropKick(human);
-    const strike = THREE.MathUtils.clamp(this.tunables.kickStrike, 0.4, 0.9);
-    if (!this.dropKick.struck && this.dropKick.tossed && phase >= strike) this.strikeDropKick(human);
+    if (!this.dropKick.tossed && this.dropKick.time >= dropAt - 1e-4) this.tossDropKick(human);
+    const atContact = this.dropKick.time >= contactAt - 1e-4;
+    if (!this.dropKick.struck && this.dropKick.tossed && atContact && !holding) {
+      this.strikeDropKick(human);
+    }
     if (this.dropKick.time < total) return;
     this.dropKick.active = false;
     if (human.windupKind === 'kick') {
@@ -2231,6 +2296,7 @@ export class Simulation {
     this.overhand.active = true;
     this.overhand.time = 0;
     this.overhand.committed = false;
+    this.overhand.fired = false;
     this.power = createPowerStrategy(this.tunables.powerMode);
     this.power.begin();
     this.charge.active = true;
