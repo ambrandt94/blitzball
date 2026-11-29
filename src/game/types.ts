@@ -72,6 +72,8 @@ export interface Tunables {
   /** Speed a deflect slap gives the ball along the aim. */
   deflectStrength: number;
   holdLag: number;
+  /** Ball radius in metres. Visual size, collision, and the palm socket all use it. */
+  ballRadius: number;
   playerAccel: number;
   /** Cruise top speed. Sprint and the carrier tax scale this. */
   playerMaxSpeed: number;

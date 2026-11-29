@@ -225,7 +225,11 @@ const CORNER_RADIUS = 1.15;
  * Solid triangular frame. The opening is not solid. A hit reflects off the
  * post or corner normal, so a clip and an outside strike both leave the net.
  */
-export function resolveGoalRim(position: THREE.Vector3, velocity: THREE.Vector3): RimHit | null {
+export function resolveGoalRim(
+  position: THREE.Vector3,
+  velocity: THREE.Vector3,
+  radius = BALL.radius,
+): RimHit | null {
   let bestPen = 0;
   let bx = 0;
   let by = 0;
@@ -263,7 +267,7 @@ export function resolveGoalRim(position: THREE.Vector3, velocity: THREE.Vector3)
     if (depth < -1.6 || depth > GOAL.pocketDepth + 0.45) continue;
     if (pointInGoalMouth(position.x, position.y) && depth > -0.35) continue;
 
-    const tube = GOAL.rimTube + BALL.radius;
+    const tube = GOAL.rimTube + radius;
     for (let edge = 0; edge < 3; edge++) {
       let prev = bezierPoint(edge as 0 | 1 | 2, 0);
       for (let step = 1; step <= 12; step++) {
@@ -278,7 +282,7 @@ export function resolveGoalRim(position: THREE.Vector3, velocity: THREE.Vector3)
         prev = next;
       }
     }
-    const cornerLimit = CORNER_RADIUS + BALL.radius;
+    const cornerLimit = CORNER_RADIUS + radius;
     for (let i = 0; i < 3; i++) {
       const c = goalCornerXY(i as 0 | 1 | 2);
       consider(c.x, c.y, plane, cornerLimit);

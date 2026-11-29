@@ -187,7 +187,12 @@ export const SHOT_ARC = {
 };
 
 export const BALL = {
-  radius: 0.42,
+  /**
+   * A regulation volleyball is about 21 cm across. 0.11 m radius is 22 cm,
+   * a ball the swimmer can hold. The settings slider (`ballRadius`) is the
+   * live value; this is the default for the mesh, the collision, and the palm.
+   */
+  radius: 0.11,
   drag: 1.1,
   restitution: 0.72,
   holdLag: 8.5,

@@ -53,17 +53,19 @@ const SWIPE_R: Record<PlayerState['catchDir'], THREE.Vector3> = {
 const HOLD_L = new THREE.Vector3(0.16, 0.2, 0.5);
 const HOLD_R = new THREE.Vector3(-0.16, 0.2, 0.5);
 /**
- * Thin axis of the hand mesh in bone-local space (the palm normal). Measured
- * from Hand_R / Hand_L at rest. Positive points out of the palm face.
+ * Finger point of the v2 hand, in the hand bone's local space (unscaled rig).
+ * The shared hand mesh runs along +Y to about 0.12. Human, orc, goblin, and
+ * dwarf use that mesh, so one socket fits all four.
  */
-const PALM_AXIS_L = new THREE.Vector3(0.592, -0.377, 0.713).normalize();
-const PALM_AXIS_R = new THREE.Vector3(-0.864, -0.261, 0.431).normalize();
+const PALM_FACE_L = new THREE.Vector3(0, 0.1, 0);
+const PALM_FACE_R = new THREE.Vector3(0, 0.1, 0);
 /**
- * Visual palm on the v2 hand, in the hand bone's local space. The hand_r
- * socket stayed at the bone, and the mesh center moved off it.
+ * A small step out of the palm. Most of the ball stays on the fingers
+ * (the hand's +Y), so a hanging Float arm still reads as a grip.
  */
-const PALM_CENTER_L = new THREE.Vector3(-0.019, -0.018, 0.117);
-const PALM_CENTER_R = new THREE.Vector3(-0.113, 0.057, 0.109);
+const PALM_AXIS_L = new THREE.Vector3(1, 0, 0);
+const PALM_AXIS_R = new THREE.Vector3(-1, 0, 0);
+const PALM_GRIP = 0.22;
 /**
  * Preferred palm direction in the swimmer group: out to the throw side.
  * The roll is around the forearm, so a sideways reach leaves the ball on top of the hand.
@@ -1277,25 +1279,43 @@ export function updateSwimmerRig(
 }
 
 /**
+ * Ball center in the hand bone's local space. `worldRadius` is the physics
+ * radius. `handScale` is the bone's world scale (the swimmer group is scaled
+ * by 2), so the surface still touches the palm after that scale.
+ */
+export function palmSocketLocal(
+  right: boolean,
+  worldRadius: number,
+  handScale: number,
+  out: THREE.Vector3,
+): THREE.Vector3 {
+  const face = right ? PALM_FACE_R : PALM_FACE_L;
+  const axis = right ? PALM_AXIS_R : PALM_AXIS_L;
+  const localR = (worldRadius * PALM_GRIP) / Math.max(1e-4, handScale);
+  return out.copy(face).addScaledVector(axis, localR);
+}
+
+const _handScale = new THREE.Vector3();
+const _palmOrigin = new THREE.Vector3();
+
+/**
  * World-space center of a ball sitting in the throw hand's palm.
  * Call after `updateSwimmerRig` so the mixer and the pose offsets are in.
  */
-export function readCarrierPalm(rig: SwimmerRig, player: PlayerState, out: THREE.Vector3): THREE.Vector3 {
+export function readCarrierPalm(
+  rig: SwimmerRig,
+  player: PlayerState,
+  out: THREE.Vector3,
+  worldRadius = BALL.radius,
+): THREE.Vector3 {
   const right = player.throwArm !== 'left';
   const hand = right ? rig.handR : rig.handL;
-  const axis = right ? PALM_AXIS_R : PALM_AXIS_L;
-  const center = right ? PALM_CENTER_R : PALM_CENTER_L;
   hand.updateWorldMatrix(true, false);
-  _palmOrigin.copy(center);
-  hand.localToWorld(_palmOrigin);
-  hand.getWorldQuaternion(_parentQ);
-  _palmNormal.copy(axis).applyQuaternion(_parentQ);
-  if (_palmNormal.lengthSq() > 1e-8) _palmNormal.normalize();
-  return out.copy(_palmOrigin).addScaledVector(_palmNormal, BALL.radius * 0.35);
+  hand.getWorldScale(_handScale);
+  palmSocketLocal(right, worldRadius, Math.abs(_handScale.x), _palmOrigin);
+  return hand.localToWorld(out.copy(_palmOrigin));
 }
 
-const _palmOrigin = new THREE.Vector3();
-const _palmNormal = new THREE.Vector3();
 const _palmWant = new THREE.Vector3();
 
 /**

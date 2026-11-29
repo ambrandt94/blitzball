@@ -9,7 +9,7 @@ import { runPlayInputChecks } from '../input/playInputCheck';
 import { PrimaryClickGate } from '../input/primaryClickGate';
 import { fitBallModel } from '../render/blitzball';
 import { ChaseRig } from '../render/chaseCamera';
-import { aimPosturePitch, spring1, stepAimPosture, updateSwimmerRig, wantsAimPosture, type SwimmerRig } from '../render/swimmerModel';
+import { aimPosturePitch, palmSocketLocal, spring1, stepAimPosture, updateSwimmerRig, wantsAimPosture, type SwimmerRig } from '../render/swimmerModel';
 import { blendLimbPose, swimLimbPose } from '../render/limbs';
 import { sampleThrowPose, throwPoseSeconds } from '../render/throwPose';
 import { defaultTunables, parseCurveAimOffset } from '../ui/DevPanel';
@@ -1409,7 +1409,7 @@ function checkCatch(): void {
   sim.ball.lastOwnerId = null;
   sim.ball.claimLock = 0;
   sim.ball.velocity.set(0, 0, 0);
-  sim.ball.position.set(0, 0, 0.9);
+  sim.ball.position.set(0, 0, PLAYER.radius + BALL.radius - 0.07);
   human.velocity.set(0, 0, 8);
   const bump = blankIntent();
   bump.move.set(0, 0, 1);
@@ -2862,6 +2862,26 @@ function solo(sim: Simulation): ReturnType<Simulation['getHuman']> {
     if (p.id !== sim.humanId) p.active = false;
   }
   return sim.getHuman();
+}
+
+function checkPalmSocket(): void {
+  if (Math.abs(BALL.radius - 0.11) > 1e-6) fail(`ball radius is ${BALL.radius}, expected a 22 cm volleyball`);
+  if (defaultTunables().ballRadius !== BALL.radius) fail('the settings default drifted from the ball radius');
+  const local = palmSocketLocal(true, BALL.radius, 2, new THREE.Vector3());
+  if (local.y < 0.08) fail('the socket is not toward the fingers');
+  const hand = new THREE.Bone();
+  hand.scale.setScalar(2);
+  const ball = new THREE.Object3D();
+  hand.add(ball);
+  ball.position.copy(local);
+  ball.scale.setScalar(1 / 2);
+  hand.updateWorldMatrix(true, true);
+  const world = ball.getWorldPosition(new THREE.Vector3());
+  const face = hand.localToWorld(new THREE.Vector3(0, 0.1, 0));
+  const gap = world.distanceTo(face);
+  if (Math.abs(gap - BALL.radius * 0.22) > 0.01) fail(`the ball center is ${gap.toFixed(3)} m off the palm`);
+  const worldScale = ball.getWorldScale(new THREE.Vector3());
+  if (Math.abs(worldScale.x - 1) > 0.02) fail(`a held ball scaled to ${worldScale.x.toFixed(3)}`);
 }
 
 function checkBallFit(): void {
@@ -5568,6 +5588,7 @@ export function runRotationChecks(): void {
   checkCameraSettings();
   checkWideCamera();
   checkBallFit();
+  checkPalmSocket();
   checkSpeeds();
   checkBurst();
   checkPointerLockGuard();
