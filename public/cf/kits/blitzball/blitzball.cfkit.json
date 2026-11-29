@@ -1,9 +1,9 @@
 {
  "format": "cf-kit/1",
  "namespace": "blitzball",
- "version": "1.1.0",
+ "version": "1.2.0",
  "label": "Blitzball swimwear",
- "license": "CF-authored (Character Forge for Blitzball): meshes, textures, tint masks and the Swim / Tread clips. No third-party or licensed (KI) content.",
+ "license": "CF-authored (Character Forge for Blitzball): meshes, textures, tint masks and the Swim / Tread / Float clips. No third-party or licensed (KI) content.",
  "generator": "Character Forge runtime_v2/kitwork/build_kit.py from Character Forge v2 (blitzball_swimmer/build_wardrobe.py)",
  "authoredOn": {
   "race": "human",
@@ -359,6 +359,11 @@
    "file": "clips/tread.json",
    "license": "CF-authored (Character Forge), free to use in Blitzball",
    "loop": true
+  },
+  "Float": {
+   "file": "clips/float.json",
+   "license": "CF-authored (Character Forge), free to use in Blitzball",
+   "loop": true
   }
  },
  "looks": {
@@ -381,7 +386,7 @@
   "load": "await CF.loadKit('<url of this folder>/blitzball.cfkit.json')  // assets resolve relative to this manifest",
   "equip": "CF.equip(recipe, 'legs', 'blitzball/boardshorts') | ('torso_inner', 'blitzball/onepiece') | ('smallclothes', 'blitzball/trunks'); asym look = trunks + ('legs', 'blitzball/boardshorts_asym')",
   "tint": "CF.dye(recipe, 'blitzball/boardshorts', 'team', '#rrggbb')  // painted change, no rebuild",
-  "clips": "body.play('Swim') | body.play('Tread')  // CF-authored, every race"
+  "clips": "body.play('Swim') | body.play('Tread') | body.play('Float')  // CF-authored, every race"
  },
  "sets": {
   "blitzball/swimwear": {
@@ -390,6 +395,7 @@
   }
  },
  "changelog": [
+  "1.2.0 (2026-11-28): add looping underwater Float idle (cf-clip/1, 2.4 s at 30 fps, relative Trans motion, no Root keys). For a resting swimmer; blends with Swim / Tread. Garments and Swim / Tread unchanged from 1.1.0.",
   "1.1.0 (2026-11-25): set tags (garments[].tags {sets, slot, style}, top-level sets) for Character Forge wardrobe tabs and runtime 2.3.0 access lists; no geometry change"
  ]
 }
