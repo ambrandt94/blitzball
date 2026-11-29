@@ -1,0 +1,16 @@
+name = "blitzball-rooms"
+account_id = "62ba5d132033ffc2e0cfc2a0a35c95a3"
+main = "src/index.ts"
+compatibility_date = "2026-11-29"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RoomDO"
+
+[[durable_objects.bindings]]
+name = "LOBBY"
+class_name = "LobbyDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RoomDO", "LobbyDO"]

@@ -293,8 +293,21 @@ export class SceneView {
   }
 
   private playerLook: PlayerProfile | null = null;
+  private peerLooks = new Map<number, { outfit: PlayerProfile['outfit']; tone: number; hair: string; hairColor: string; teamColor: string }>();
 
   /** The human swimmer from the splash flow. Rebuilds that one body. */
+  setPeerLook(
+    id: number,
+    look: { outfit: PlayerProfile['outfit']; tone: number; hair: string; hairColor: string; teamColor: string } | null,
+  ): void {
+    if (look) this.peerLooks.set(id, look);
+    else this.peerLooks.delete(id);
+    const group = this.playerMeshes.get(id);
+    if (!group || group.userData.marker === 'you') return;
+    delete group.userData.outfit;
+    void this.dress(group);
+  }
+
   setPlayerLook(look: PlayerProfile): void {
     this.playerLook = look;
     for (const group of this.playerMeshes.values()) {
@@ -328,9 +341,11 @@ export class SceneView {
     const outfit = this.outfitFor(group);
     const team = group.userData.team === 1 ? 1 : 0;
     const playerId = typeof group.userData.playerId === 'number' ? group.userData.playerId : 0;
+    const peer = this.peerLooks.get(playerId);
     const yours = group.userData.marker === 'you' && this.playerLook;
-    const lookKey = yours
-      ? `${this.playerLook!.outfit}|${this.playerLook!.tone}|${this.playerLook!.hair}|${this.playerLook!.hairColor}|${this.playerLook!.teamColor}`
+    const look = yours ? this.playerLook : peer;
+    const lookKey = look
+      ? `${look.outfit}|${look.tone}|${look.hair}|${look.hairColor}|${look.teamColor}|${playerId}`
       : outfit;
     if (group.userData.outfit === lookKey && swimmerRig(group)) return;
     if (group.userData.building === lookKey) return;
@@ -346,9 +361,9 @@ export class SceneView {
     this.pendingBuilds += 1;
     this.showBoot('Suiting up…');
     try {
-      const teamHex = yours ? this.playerLook!.teamColor : team === 1 ? '#f2642a' : '#1c6fe0';
-      const built: Body = yours
-        ? await cf.build(recipeForLook(cf, this.playerLook!))
+      const teamHex = look ? look.teamColor : team === 1 ? '#f2642a' : '#1c6fe0';
+      const built: Body = look
+        ? await cf.build(recipeForLook(cf, { ...look, outfit: look.outfit }))
         : await buildOutfit(cf, outfit, teamHex);
       if (group.userData.building !== lookKey) {
         built.dispose();
@@ -361,8 +376,8 @@ export class SceneView {
         return;
       }
       group.userData.outfit = lookKey;
-      group.userData.forgeRecipe = yours
-        ? recipeForLook(cf, this.playerLook!)
+      group.userData.forgeRecipe = look
+        ? recipeForLook(cf, { ...look, outfit: look.outfit })
         : recipeForOutfit(cf, outfit, teamHex);
       this.markGameplay(group);
     } catch (err) {
