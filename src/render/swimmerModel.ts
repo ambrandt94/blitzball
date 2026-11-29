@@ -730,7 +730,10 @@ function fillGoal(player: PlayerState, _sim: Simulation, swimWeight: number, cat
     const k = THREE.MathUtils.clamp(player.swipe, 0, 1);
     _goalL.copy(SWIPE_L[player.catchDir]);
     _goalR.copy(SWIPE_R[player.catchDir]);
-    goal.weight = Math.max(k, pose === 'claim' ? 0.85 : 0);
+    goal.weight = k;
+    goal.driven = true;
+    goal.weightL = k;
+    goal.weightR = k;
     goal.lean = 0.32 * k * upright;
     goal.chestYaw = player.catchDir === 'left' ? 0.45 * k : player.catchDir === 'right' ? -0.45 * k : pose === 'burst' ? -0.35 * k : 0;
     return;

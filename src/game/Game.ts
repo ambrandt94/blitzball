@@ -110,7 +110,7 @@ export class Game {
   private goalBanner: HTMLElement | null;
   private lastThrowFeedback = 0;
   private audioCtx: AudioContext | null = null;
-  private shotMode: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | null = null;
+  private shotMode: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | 'catch' | null = null;
 
   constructor(app: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -123,7 +123,13 @@ export class Game {
     const devQuery = params.has('dev');
     const shotName = params.get('shot');
     const shotLaunch =
-      shotName === 'wide' || shotName === 'inside' || shotName === 'ball' || shotName === 'windup' || shotName === 'bank' || shotName === 'play';
+      shotName === 'wide' ||
+      shotName === 'inside' ||
+      shotName === 'ball' ||
+      shotName === 'windup' ||
+      shotName === 'bank' ||
+      shotName === 'play' ||
+      (shotName?.startsWith('catch-') ?? false);
     if (!devQuery && !shotLaunch) this.tunables.showDebugStats = false;
     this.dev = new DevPanel(
       document.getElementById('dev-panel')!,
@@ -213,14 +219,29 @@ export class Game {
       if (room) this.front.openOnline(room);
     }
     const shot = new URLSearchParams(location.search).get('shot');
-    if (shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play') {
-      this.shotMode = shot;
+    if (
+      shot === 'wide' ||
+      shot === 'inside' ||
+      shot === 'ball' ||
+      shot === 'windup' ||
+      shot === 'bank' ||
+      shot === 'play' ||
+      (shot?.startsWith('catch-') ?? false)
+    ) {
+      const mode =
+        shot?.startsWith('catch-')
+          ? 'catch'
+          : shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play'
+            ? shot
+            : null;
+      this.shotMode = mode;
       this.tunables.showDebugStats = false;
       const hud = document.getElementById('hud');
       if (hud) hud.style.display = 'none';
       const dev = document.getElementById('dev-panel');
       if (dev) dev.style.display = 'none';
       if (shot === 'windup' || shot === 'bank') this.poseStill();
+      if (shot?.startsWith('catch-')) this.poseCatch(shot);
     }
 
     const ballCamBtn = document.getElementById('ball-cam');
@@ -264,6 +285,63 @@ export class Game {
       stadiumDetail: this.tunables.stadiumDetail,
       crowdDensity: this.tunables.crowdDensity,
     };
+  }
+
+  /** Still of the guard mark, a directional swipe, or the catch bubble. Physics does not step. */
+  private poseCatch(shot: string): void {
+    const human = this.sim.getHuman();
+    for (const player of this.sim.players) {
+      if (player.id !== human.id) player.active = false;
+    }
+    human.position.set(0, -0.15, 0);
+    human.velocity.set(0, 0, 0);
+    human.facing.set(0, 0, 1);
+    human.up.set(0, 1, 0);
+    human.hasBall = false;
+    this.sim.yaw = 0;
+    this.sim.pitch = -0.28;
+    this.sim.noteLookEdit();
+    this.sim.kickoffLock = 0;
+    this.sim.tunables.camDistance = 3.5;
+    this.sim.tunables.camHeight = 1.05;
+    this.sim.tunables.camRecenter = false;
+    this.sim.tunables.showHelp = false;
+    this.sim.ball.velocity.set(0, 0, 0);
+    this.sim.ball.claimLock = 0;
+    const kind = shot.slice('catch-'.length);
+    const aim: Record<string, [number, number]> = {
+      aim: [0.05, 0.78],
+      high: [0, 0.86],
+      low: [0, -0.86],
+      left: [-0.86, 0.08],
+      right: [0.86, 0.08],
+      centre: [0, 0],
+      bubble: [0, 0.35],
+    };
+    const [side, lift] = aim[kind] ?? [0, 0.7];
+    if (kind === 'bubble') {
+      human.hasBall = true;
+      human.catchDir = 'centre';
+      human.swipe = 0.45;
+      human.actionPose = 'claim';
+      this.sim.ball.possession = 'held';
+      this.sim.ball.ownerId = human.id;
+      this.sim.ball.position.set(0.12, 0.42, 0.62);
+      this.sim.catchPop = this.sim.tunables.catchGizmoTime;
+      this.sim.catchPopAt.copy(this.sim.ball.position);
+      this.sim.guarding = false;
+      return;
+    }
+    const posed = kind === 'high' || kind === 'low' || kind === 'left' || kind === 'right' || kind === 'centre';
+    human.catchDir = posed ? kind : 'high';
+    human.swipe = posed ? 1 : 0;
+    human.actionPose = posed ? 'claim' : 'none';
+    this.sim.guarding = true;
+    this.sim.catchAimX = side;
+    this.sim.catchAimY = lift;
+    this.sim.ball.possession = 'free';
+    this.sim.ball.ownerId = null;
+    this.sim.ball.position.set(side * 0.55, 0.35 + lift * 0.45, 1.05);
   }
 
   /** Park the human in frame for the windup and bank stills. Physics does not step. */

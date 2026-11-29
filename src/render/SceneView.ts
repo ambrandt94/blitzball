@@ -216,6 +216,8 @@ export class SceneView {
     const shot = new URLSearchParams(location.search).get('shot');
     if (shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play') {
       this.shot = shot;
+    }
+    if (this.shot || shot?.startsWith('catch-')) {
       const boot = document.getElementById('boot');
       if (boot) boot.hidden = true;
     }
@@ -568,6 +570,7 @@ export class SceneView {
       }),
     );
     this.catchMark.add(ring);
+    this.catchMark.scale.setScalar(1.7);
     this.catchMark.visible = false;
     this.scene.add(this.catchMark);
     this.catchGizmoMat = new THREE.MeshBasicMaterial({
@@ -610,7 +613,7 @@ export class SceneView {
     this.catchMark.lookAt(this.camera.position);
       this.catchMark.visible = true;
       const reach = Math.hypot(sim.catchAimX, sim.catchAimY);
-      this.catchMarkMat.opacity = 0.28 + Math.min(0.45, reach * 0.5);
+      this.catchMarkMat.opacity = 0.75 + Math.min(0.2, reach * 0.25);
     } else {
       this.catchMark.visible = false;
     }
