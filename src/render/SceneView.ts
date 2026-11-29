@@ -912,6 +912,23 @@ export class SceneView {
     this.arcCore.geometry.setPositions(positions);
   }
 
+  /** Boom, eased boom, and the screen-up around the backwards rebuild. For the camera log. */
+  chaseSample(): {
+    boom: THREE.Vector3;
+    eased: THREE.Vector3;
+    upBefore: THREE.Vector3;
+    upAfter: THREE.Vector3;
+    rebuilt: boolean;
+  } {
+    return {
+      boom: this.chase.desiredBoom,
+      eased: this.chase.position,
+      upBefore: this.chase.upBefore,
+      upAfter: this.chase.upAfter,
+      rebuilt: this.chase.upRebuilt,
+    };
+  }
+
   sync(sim: Simulation, intentZoom: boolean, dt = 1 / 60, cameraDt = dt): void {
     this.pulse += dt;
     this.ensurePlayers(sim);

@@ -700,6 +700,20 @@
       #dev-panel .water-look {
         flex-wrap: wrap;
       }
+      #cam-rec {
+        position: absolute;
+        bottom: 18px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 3px 10px;
+        border-radius: 999px;
+        background: #d7263d;
+        color: #fff;
+        font: 700 12px ui-monospace, monospace;
+        letter-spacing: 0.12em;
+        pointer-events: none;
+        z-index: 6;
+      }
       #debug-stats {
         position: absolute;
         left: 16px;
@@ -735,6 +749,7 @@
         <div id="possession" class="free">Ball free</div>
         <div id="net-names" hidden></div>
         <div id="debug-stats"></div>
+        <div id="cam-rec" hidden>REC</div>
         <ul id="hints">
           <li><kbd>WASD</kbd> swim · <kbd>Space</kbd>/<kbd>Ctrl</kbd> up/down</li>
           <li><kbd>Mouse</kbd> look · <kbd>RMB</kbd> aim</li>
@@ -744,6 +759,7 @@
           <li><kbd>X</kbd> grab · <kbd>Z</kbd> drop · <kbd>F</kbd> pass</li>
           <li><kbd>G</kbd> call pass · <kbd>B</kbd> ball cam · <kbd>V</kbd> zoom</li>
           <li><kbd>R</kbd> level · <kbd>P</kbd> pause · <kbd>]</kbd> step · <kbd>H</kbd> hide</li>
+          <li><kbd>F8</kbd> record camera · <kbd>F9</kbd> mark glitch</li>
           <li>Pad: <kbd>X</kbd> grab · double <kbd>X</kbd> / <kbd>Y</kbd> / <kbd>RB</kbd> dive · <kbd>L3</kbd> drop · <kbd>D-left</kbd> ball cam</li>
         </ul>
         <button id="fullscreen-btn" type="button">Fullscreen</button>

@@ -21,9 +21,17 @@ export class ChaseRig {
   readonly lookVel = new THREE.Vector3();
   readonly quaternion = new THREE.Quaternion();
   readonly up = new THREE.Vector3(0, 1, 0);
+  /** Boom the picture asked for this frame, before the chase eases toward it. */
+  readonly desiredBoom = new THREE.Vector3();
+  /** Screen up projected off the view, before the backwards rebuild. */
+  readonly upBefore = new THREE.Vector3(0, 1, 0);
+  /** Screen up after that rebuild. Equal to `upBefore` when the rebuild did not run. */
+  readonly upAfter = new THREE.Vector3(0, 1, 0);
+  upRebuilt = false;
   private ready = false;
 
   snap(position: THREE.Vector3, look: THREE.Vector3, up: THREE.Vector3): void {
+    this.desiredBoom.copy(position);
     this.position.copy(position);
     this.posVel.set(0, 0, 0);
     this.look.copy(look);
@@ -52,6 +60,7 @@ export class ChaseRig {
       this.snap(desiredPos, desiredLook, cameraUp);
       return 0;
     }
+    this.desiredBoom.copy(desiredPos);
     critDampVec(this.position, this.posVel, desiredPos, posRate, dt);
     // The view is the requested direction, carried on the eased boom.
     // Easing the look point on its own lets that chord swing through the
@@ -83,14 +92,18 @@ export class ChaseRig {
       if (_up.lengthSq() < 1e-6) _up.set(0, 0, 1);
     }
     _up.normalize();
+    this.upBefore.copy(_up);
+    this.upRebuilt = false;
     // A projection that comes out backwards is the pole skim. Rebuild from
     // world up instead of flipping the picture 180°.
     if (worldUp.lengthSq() > 1e-8 && _up.dot(worldUp) < 0) {
+      this.upRebuilt = true;
       _up.set(0, 1, 0).addScaledVector(_view, -_view.y);
       if (_up.lengthSq() < 1e-6) _up.set(1, 0, 0).addScaledVector(_view, -_view.x);
       if (_up.lengthSq() < 1e-6) _up.set(0, 0, 1);
       else _up.normalize();
     }
+    this.upAfter.copy(_up);
     // Local +Z points back at the camera so Three's -Z looks toward `look`.
     _x.crossVectors(_up, _back);
     if (_x.lengthSq() < 1e-8) return 0;

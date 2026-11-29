@@ -279,6 +279,13 @@ export class Simulation {
   private claimLatch = 0;
   /** Right-click goalie guard is held. W/S are world up and down. */
   guarding = false;
+  /**
+   * Set only while a camera log is open. Null the rest of the time so a
+   * clamp check is a single absent call.
+   */
+  onCamNote: ((kind: string) => void) | null = null;
+  /** Set when forward-swim leaves the camera ray at the pitch cap. Cleared by the recorder. */
+  private limitClimbLive = false;
   /** Look left/right and up/down of the heading where the guard started. About -1..1. */
   catchAimX = 0;
   catchAimY = 0;
@@ -759,6 +766,7 @@ export class Simulation {
   /** Yaw and pitch were written directly. Fold pitch back inside the cap. */
   noteLookEdit(): void {
     this.pitch = clampLookPitch(this.pitch);
+    this.onCamNote?.('look-snap');
   }
 
   /** Point the body at the horizon around world up. Heading stays. */
@@ -1027,7 +1035,10 @@ export class Simulation {
     const stickX = intent.aimStick?.x ?? 0;
     const stickY = intent.aimStick?.y ?? 0;
     this.yaw += (intent.lookDelta.x + stickX * INPUT.gamepadLookSens * dt) * sx;
-    this.pitch = clampLookPitch(this.pitch - (intent.lookDelta.y + stickY * INPUT.gamepadLookSens * dt) * sy);
+    const rawPitch = this.pitch - (intent.lookDelta.y + stickY * INPUT.gamepadLookSens * dt) * sy;
+    const clampedPitch = clampLookPitch(rawPitch);
+    if (clampedPitch !== rawPitch) this.onCamNote?.('pitch-clamp');
+    this.pitch = clampedPitch;
   }
 
   /**
@@ -1090,6 +1101,18 @@ export class Simulation {
    * The saved ball-cam choice, except while the local player is holding.
    * Holding pauses the chase. Losing the ball turns the same choice back on.
    */
+  /** Whether Limit climb blended the swim this frame. Reading it clears the flag. */
+  takeLimitClimb(): boolean {
+    const fired = this.limitClimbLive;
+    this.limitClimbLive = false;
+    return fired;
+  }
+
+  /** Saved ball-cam choice, live only while it is actually steering. */
+  ballCamLive(): boolean {
+    return this.ballCamEngaged();
+  }
+
   private ballCamEngaged(): boolean {
     if (!this.tunables.ballCam || this.shotAim.active) return false;
     const human = this.getHuman();
@@ -1115,7 +1138,9 @@ export class Simulation {
       this.yaw += yawErr * alpha;
     }
     this.pitch += (wantPitch - this.pitch) * alpha;
+    const rawPitch = this.pitch;
     this.pitch = clampLookPitch(this.pitch);
+    if (this.pitch !== rawPitch) this.onCamNote?.('pitch-clamp');
   }
 
   /** Mouse-wheel aim range. Call once per rendered frame, not per physics step. */
@@ -1580,6 +1605,8 @@ export class Simulation {
     const cap = LOOK_PITCH_LIMIT;
     const near = THREE.MathUtils.smoothstep(Math.abs(this.pitch), cap - 0.05, cap);
     if (near <= 0) return out;
+    this.limitClimbLive = true;
+    this.onCamNote?.('limit-climb');
     const sign = this.pitch >= 0 ? 1 : -1;
     this.tmp.upHint.copy(basis.worldUp).multiplyScalar(sign);
     out.lerp(this.tmp.upHint, near * climb);
@@ -3723,6 +3750,9 @@ export class Simulation {
     // The picture looks exactly along yaw/pitch. A target offset, a ball-cam
     // lerp, or a look-ahead would rebuild that ray and flip it at the pole.
     const target = position.clone().add(basis.forward);
+    if (this.onCamNote && contain && position.distanceTo(human.position) + 0.05 < dist) {
+      this.onCamNote('boom-clamp');
+    }
     const chaseFov = THREE.MathUtils.clamp(this.tunables.camFov, 30, 110);
     return {
       position,

@@ -403,6 +403,11 @@ export class DevPanel {
   private onTogglePause: (() => void) | null = null;
   private onStepFrame: (() => void) | null = null;
   private pauseButton: HTMLButtonElement | null = null;
+  /** F8 from the panel. Assigned after construction; clicks read it then. */
+  onToggleCamLog: (() => void) | null = null;
+  /** F9 from the panel. */
+  onMarkCamLog: (() => void) | null = null;
+  private camLogOn = false;
   visible = true;
 
   constructor(
@@ -519,6 +524,14 @@ export class DevPanel {
 
   setPaused(paused: boolean): void {
     if (this.pauseButton) this.pauseButton.textContent = paused ? 'Resume' : 'Pause';
+  }
+
+  setCamLogRecording(on: boolean): void {
+    this.camLogOn = on;
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('button[data-cam-log="record"]')) {
+      button.textContent = on ? 'Stop recording (F8)' : 'Record camera (F8)';
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
   }
 
   setVisible(v: boolean): void {
@@ -878,6 +891,32 @@ export class DevPanel {
       row.append(pause, step, reset);
       this.mount.append(row);
       this.pauseButton = pause;
+    });
+
+    this.section('Camera log', 'camera-log', () => {
+      this.offer('camLogRecord', 'Record camera', (parent) => {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.camLog = 'record';
+        button.textContent = this.camLogOn ? 'Stop recording (F8)' : 'Record camera (F8)';
+        button.setAttribute('aria-pressed', this.camLogOn ? 'true' : 'false');
+        button.addEventListener('click', () => this.onToggleCamLog?.());
+        row.append(button);
+        parent.append(row);
+      });
+      this.offer('camLogMark', 'Mark glitch', (parent) => {
+        const row = document.createElement('div');
+        row.className = 'row';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.camLog = 'mark';
+        button.textContent = 'Mark glitch (F9)';
+        button.addEventListener('click', () => this.onMarkCamLog?.());
+        row.append(button);
+        parent.append(row);
+      });
     });
 
     this.section('Visual / Debug', 'visual', () => {
