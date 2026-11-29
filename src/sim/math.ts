@@ -311,8 +311,11 @@ export function transportUp(up: THREE.Vector3, fromForward: THREE.Vector3, toFor
   up.normalize();
 }
 
-/** Camera pitch stops here so the horizon cannot roll through vertical. */
-export const LOOK_PITCH_LIMIT = (85 * Math.PI) / 180;
+/**
+ * Camera pitch stops here. 80° keeps the view about 10° off straight up or
+ * down, so a look built from yaw and pitch cannot skim the world-up pole.
+ */
+export const LOOK_PITCH_LIMIT = (80 * Math.PI) / 180;
 
 /**
  * Body pitch stops short of the camera. One swim step is about 11°, and a

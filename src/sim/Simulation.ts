@@ -41,7 +41,7 @@ import {
   pullInsideSphere,
   chaseBoom,
   clampLookPitch,
-  screenUp,
+  LOOK_PITCH_LIMIT,
 } from './math';
 import { catchReachDirection, classifyCatchAim } from './catchAim';
 import { fumbleChance, inCatchCone, segmentHitsCone } from './catch';
@@ -274,14 +274,6 @@ export class Simulation {
   private ballPreWall = new THREE.Vector3();
   yaw = 0;
   pitch = 0;
-  /** Picture axes. They ease toward the clamped yaw/pitch and stay upright. */
-  private viewForward = new THREE.Vector3(0, 0, 1);
-  private viewUp = new THREE.Vector3(0, 1, 0);
-  private viewReady = false;
-  private appliedYaw = 0;
-  private appliedPitch = 0;
-  /** Mouse and ball cam ease. A direct yaw/pitch write snaps. */
-  private easeLook = false;
   zoomOutLatched = false;
   humanId = 0;
   /** Seconds remaining before play is live (kickoff / after goal). */
@@ -740,10 +732,9 @@ export class Simulation {
     this.noteLookEdit();
   }
 
-  /** Yaw and pitch were written directly. The next basis snaps to them. */
+  /** Yaw and pitch were written directly. Fold pitch back inside the cap. */
   noteLookEdit(): void {
-    this.easeLook = false;
-    this.viewReady = false;
+    this.pitch = clampLookPitch(this.pitch);
   }
 
   /** Point the body at the horizon around world up. Heading stays. */
@@ -756,8 +747,6 @@ export class Simulation {
     if (up.lengthSq() < 1e-6) human.up.copy(worldUp);
     else human.up.copy(up).normalize();
     this.pitch = 0;
-    this.easeLook = false;
-    this.viewReady = false;
     this.match.statusMessage = 'Level';
   }
 
@@ -788,7 +777,7 @@ export class Simulation {
       this.match.statusMessage = this.tunables.ballCam ? 'Ball cam' : 'Free cam';
     }
     this.steerBallCam(dt);
-    this.easeView(dt);
+    this.cameraBasis();
 
     if (intent.resetBall) {
       this.releaseBall();
@@ -1008,9 +997,7 @@ export class Simulation {
     // Ball cam owns the angles while it is on, except while this player is
     // carrying: the ball sits in the hand and chasing it spins the view.
     if (this.ballCamEngaged()) return;
-    // The aim itself is immediate. ChaseRig is what lags the picture a little.
-    this.easeLook = false;
-    this.viewReady = false;
+    // The aim itself is immediate. ChaseRig is what lags the boom, not the aim.
     const stickX = intent.aimStick?.x ?? 0;
     const stickY = intent.aimStick?.y ?? 0;
     this.yaw += (intent.lookDelta.x + stickX * INPUT.gamepadLookSens * dt) * sx;
@@ -1103,32 +1090,6 @@ export class Simulation {
     }
     this.pitch += (wantPitch - this.pitch) * alpha;
     this.pitch = clampLookPitch(this.pitch);
-    this.appliedYaw = this.yaw;
-    this.appliedPitch = this.pitch;
-    this.easeLook = true;
-  }
-
-  /** Ease the picture toward the clamped yaw/pitch. Direct writes snap instead. */
-  private easeView(dt: number): void {
-    this.pitch = clampLookPitch(this.pitch);
-    const desired = lookBasis(this.yaw, this.pitch, this.tunables.goalAxisUp);
-    const external = this.appliedYaw !== this.yaw || this.appliedPitch !== this.pitch;
-    if (!this.viewReady || (!this.easeLook && external)) {
-      this.viewForward.copy(desired.forward);
-      this.viewUp.copy(desired.up);
-      this.viewReady = true;
-      this.appliedYaw = this.yaw;
-      this.appliedPitch = this.pitch;
-      this.easeLook = false;
-      return;
-    }
-    this.easeLook = false;
-    this.appliedYaw = this.yaw;
-    this.appliedPitch = this.pitch;
-    const swivel = Math.max(1, this.tunables.camSwivel);
-    rotateToward(this.viewForward, desired.forward, swivel, dt);
-    // World up for this forward. Carrying the old up is what rolled the picture.
-    screenUp(this.viewForward, desired.worldUp, desired.up, this.viewUp);
   }
 
   /** Mouse-wheel aim range. Call once per rendered frame, not per physics step. */
@@ -1159,18 +1120,8 @@ export class Simulation {
   }
 
   private cameraBasis(): { forward: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; worldUp: THREE.Vector3 } {
-    const external = this.appliedYaw !== this.yaw || this.appliedPitch !== this.pitch;
-    if (!this.viewReady || (!this.easeLook && external)) this.easeView(0);
-    const forward = this.viewForward.clone();
-    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
-    const up = new THREE.Vector3();
-    // Stick and chase share this frame. It is world up, not the swimmer's belly.
-    screenUp(forward, worldUp, this.viewUp, up);
-    this.viewUp.copy(up);
-    const right = new THREE.Vector3().crossVectors(forward, up);
-    if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
-    else right.normalize();
-    return { forward, right, up, worldUp };
+    this.pitch = clampLookPitch(this.pitch);
+    return lookBasis(this.yaw, this.pitch, this.tunables.goalAxisUp);
   }
 
   private movePlayer(
@@ -1206,13 +1157,14 @@ export class Simulation {
         wish
           .copy(basis.right)
           .multiplyScalar(moveLocal.x)
-          .addScaledVector(basis.worldUp, moveLocal.z + intent.up);
+          .addScaledVector(basis.worldUp, moveLocal.z + intent.up * this.riseScale());
       } else {
+        const swim = this.swimForward(basis, moveLocal.z);
         wish
           .copy(basis.right)
           .multiplyScalar(moveLocal.x)
-          .addScaledVector(basis.forward, moveLocal.z)
-          .addScaledVector(basis.worldUp, intent.up);
+          .addScaledVector(swim, moveLocal.z)
+          .addScaledVector(basis.worldUp, intent.up * this.riseScale());
       }
       aimDir.copy(basis.forward);
     } else {
@@ -1564,6 +1516,35 @@ export class Simulation {
       this.catchAimY,
       new THREE.Vector3(),
     );
+  }
+
+  /** Space and Ctrl stay world up and down. The weight is how hard they win against WASD. */
+  private riseScale(): number {
+    const scale = this.tunables.riseWeight;
+    return Number.isFinite(scale) ? Math.max(0, scale) : 1;
+  }
+
+  /**
+   * At the camera cap, forward swim keeps climbing. The camera stays on yaw
+   * and pitch; the swim direction may go straight up or straight down.
+   */
+  private swimForward(
+    basis: { forward: THREE.Vector3; worldUp: THREE.Vector3 },
+    moveZ: number,
+  ): THREE.Vector3 {
+    const out = this.tmp.camFwd.copy(basis.forward);
+    if (moveZ <= 0) return out;
+    const climb = THREE.MathUtils.clamp(this.tunables.limitClimb, 0, 1);
+    if (climb <= 0) return out;
+    const cap = LOOK_PITCH_LIMIT;
+    const near = THREE.MathUtils.smoothstep(Math.abs(this.pitch), cap - 0.05, cap);
+    if (near <= 0) return out;
+    const sign = this.pitch >= 0 ? 1 : -1;
+    this.tmp.upHint.copy(basis.worldUp).multiplyScalar(sign);
+    out.lerp(this.tmp.upHint, near * climb);
+    if (out.lengthSq() < 1e-8) out.copy(this.tmp.upHint);
+    else out.normalize();
+    return out;
   }
 
   /** Remember the heading the guard opened on, so later mouse aim reads as left/right and up/down. */
@@ -3495,24 +3476,9 @@ export class Simulation {
         pullInsideSphere(position, human.position, position, shellLimit);
       }
     }
-    // On-ball aim looks down the throw. Off-ball, look just past the hands so
-    // the reach and the ball in front of it share the frame.
-    const shoulderAhead = THREE.MathUtils.lerp(CAMERA.lookAhead * 0.35, CAMERA.lookAhead * 2.4, shoulder01);
-    const ahead = THREE.MathUtils.lerp(shoulderAhead, CAMERA.catchLookAhead, catch01);
-    const level = 1 - Math.min(1, Math.abs(basis.forward.dot(basis.worldUp)) / 0.9);
-    const target = human.position
-      .clone()
-      .addScaledVector(basis.forward, ahead)
-      .addScaledVector(basis.worldUp, 0.4 * level * (1 - shoulder01 * 0.65) * (1 - catch01 * 0.75));
-    if (!zoom && this.ballCamEngaged()) {
-      target.lerp(this.ball.position, 0.9);
-    } else if (!zoom && this.tunables.lookAhead === 'move' && human.velocity.lengthSq() > 4) {
-      target.addScaledVector(human.velocity.clone().normalize(), follow * 0.35);
-    } else if (!zoom && this.tunables.lookAhead === 'ball') {
-      const toBall = this.ball.position.clone().sub(human.position);
-      const len = toBall.length();
-      if (len > 0.5) target.addScaledVector(toBall, Math.min(1, (follow * 0.45) / len));
-    }
+    // The picture looks exactly along yaw/pitch. A target offset, a ball-cam
+    // lerp, or a look-ahead would rebuild that ray and flip it at the pole.
+    const target = position.clone().add(basis.forward);
     const chaseFov = THREE.MathUtils.clamp(this.tunables.camFov, 30, 110);
     return {
       position,

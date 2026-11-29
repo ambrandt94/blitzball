@@ -4780,16 +4780,17 @@ function checkCameraSettings(): void {
   sim.ball.position.set(12, 0, 0);
   sim.ball.velocity.set(0, 0, 0);
   const aim = sim.getCameraPose(blankIntent());
+  const aimFwd = aim.target.clone().sub(aim.position).normalize();
   sim.tunables.lookAhead = 'move';
   human.velocity.set(14, 0, 0);
   const moving = sim.getCameraPose(blankIntent());
-  if (moving.target.x <= aim.target.x + 0.4) fail('movement look-ahead ignored swim velocity');
+  const moveFwd = moving.target.clone().sub(moving.position).normalize();
+  if (aimFwd.dot(moveFwd) < 0.98) fail('look-ahead pulled the view off yaw and pitch');
   sim.tunables.lookAhead = 'aim';
   sim.tunables.ballCam = true;
-  const tracked = sim.getCameraPose(blankIntent());
-  if (tracked.target.distanceTo(sim.ball.position) >= aim.target.distanceTo(sim.ball.position)) {
-    fail('ball cam did not look toward the ball');
-  }
+  const yawBefore = sim.yaw;
+  for (let i = 0; i < 40; i++) sim.step(1 / 60, blankIntent());
+  if (!(sim.yaw < yawBefore - 0.05)) fail('ball cam did not yaw toward the ball');
   sim.tunables.ballCam = false;
 
   const wide = blankIntent(true);
@@ -4999,9 +5000,7 @@ function checkOrientationSoak(): void {
     const stepF = angle(prevFace, human.facing);
     const pose = sim.getCameraPose(blankIntent());
     chase.step(pose.position, pose.target, pose.up, sim.tunables.camStiffness, sim.tunables.camSwivel, dt);
-    const look = pose.target.clone().sub(chase.position);
-    if (look.lengthSq() < 1e-8) fail(`camera lost its look during ${label}`);
-    look.normalize();
+    const look = new THREE.Vector3(0, 0, -1).applyQuaternion(chase.quaternion);
     if (primed) {
       maxFaceStep = Math.max(maxFaceStep, stepF);
       maxLookStep = Math.max(maxLookStep, angle(prevLook, look));

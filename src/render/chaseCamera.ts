@@ -53,7 +53,12 @@ export class ChaseRig {
       return 0;
     }
     critDampVec(this.position, this.posVel, desiredPos, posRate, dt);
-    critDampVec(this.look, this.lookVel, desiredLook, posRate, dt);
+    // The view is the requested direction, carried on the eased boom.
+    // Easing the look point on its own lets that chord swing through the
+    // pole and turn the picture over in one frame.
+    _view.copy(desiredLook).sub(desiredPos);
+    if (_view.lengthSq() < 1e-10) _view.set(0, 0, -1);
+    this.look.copy(this.position).add(_view);
     return this.aimQuaternion(this.position, this.look, cameraUp, false, turn, dt);
   }
 
@@ -78,7 +83,14 @@ export class ChaseRig {
       if (_up.lengthSq() < 1e-6) _up.set(0, 0, 1);
     }
     _up.normalize();
-    if (worldUp.lengthSq() > 1e-8 && _up.dot(worldUp) < 0) _up.negate();
+    // A projection that comes out backwards is the pole skim. Rebuild from
+    // world up instead of flipping the picture 180°.
+    if (worldUp.lengthSq() > 1e-8 && _up.dot(worldUp) < 0) {
+      _up.set(0, 1, 0).addScaledVector(_view, -_view.y);
+      if (_up.lengthSq() < 1e-6) _up.set(1, 0, 0).addScaledVector(_view, -_view.x);
+      if (_up.lengthSq() < 1e-6) _up.set(0, 0, 1);
+      else _up.normalize();
+    }
     // Local +Z points back at the camera so Three's -Z looks toward `look`.
     _x.crossVectors(_up, _back);
     if (_x.lengthSq() < 1e-8) return 0;
