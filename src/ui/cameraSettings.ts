@@ -20,6 +20,7 @@ export const CAMERA_FIELDS = [
   'ballCam',
   'wideDistance',
   'camShell',
+  'camLeaveSphere',
 ] as const;
 
 export type CameraField = (typeof CAMERA_FIELDS)[number];
@@ -46,6 +47,8 @@ export function defaultCameraFields(): CameraValues & { cameraPreset: CameraPres
     ballCam: false,
     wideDistance: CAMERA.zoomOutDistance,
     camShell: true,
+    // Off keeps the boom inside the shell. On lets it sit outside and look in.
+    camLeaveSphere: false,
   };
 }
 
@@ -66,6 +69,7 @@ const PRESETS: Record<Exclude<CameraPresetId, 'custom'>, CameraValues> = {
     ballCam: false,
     wideDistance: 22,
     camShell: true,
+    camLeaveSphere: false,
   },
   default: defaultCameraFields(),
   broadcast: {
@@ -84,6 +88,7 @@ const PRESETS: Record<Exclude<CameraPresetId, 'custom'>, CameraValues> = {
     ballCam: false,
     wideDistance: 46,
     camShell: true,
+    camLeaveSphere: false,
   },
   ball: {
     camDistance: 8,
@@ -101,6 +106,7 @@ const PRESETS: Record<Exclude<CameraPresetId, 'custom'>, CameraValues> = {
     ballCam: true,
     wideDistance: 36,
     camShell: true,
+    camLeaveSphere: false,
   },
   cinematic: {
     camDistance: 9.5,
@@ -118,6 +124,7 @@ const PRESETS: Record<Exclude<CameraPresetId, 'custom'>, CameraValues> = {
     ballCam: false,
     wideDistance: 40,
     camShell: true,
+    camLeaveSphere: false,
   },
 };
 
@@ -162,6 +169,11 @@ export function parseCameraSettings(raw: string | null | undefined): CameraSave 
   for (const key of CAMERA_FIELDS) {
     if (!(key in record)) {
       if (key === 'camStiffness' || key === 'camSwivel') continue;
+      // Older saves predate the outside-camera toggle. They stay inside.
+      if (key === 'camLeaveSphere') {
+        out.camLeaveSphere = false;
+        continue;
+      }
       return null;
     }
     const value = record[key];
@@ -170,7 +182,7 @@ export function parseCameraSettings(raw: string | null | undefined): CameraSave 
       out.lookAhead = value;
       continue;
     }
-    if (key === 'camRecenter' || key === 'camShell' || key === 'ballCam') {
+    if (key === 'camRecenter' || key === 'camShell' || key === 'ballCam' || key === 'camLeaveSphere') {
       if (typeof value !== 'boolean') return null;
       out[key] = value;
       continue;

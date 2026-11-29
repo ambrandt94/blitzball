@@ -18,7 +18,7 @@ import { matchRoster } from '../ui/matchPresets';
 import { Simulation } from './Simulation';
 import { goalCornerWorld, goalFrameCurve, goalMouthVertex, goalMouthZ, goalPlaneZ, inGoalPocket, pointInGoalMouth, resolveGoalRim, segmentScores } from './goal';
 import { kickFootPoint } from './kick';
-import { lookBasis, rotateToward, stabilizeUp, transportUp } from './math';
+import { BODY_PITCH_LIMIT, lookBasis, rotateToward, stabilizeUp, transportUp } from './math';
 import { arcControl, clampAimMarker, quadraticPoint, shapedControl } from './shotArc';
 import { constrainPlayerToSphere, resolveSphereWall } from './wallPhysics';
 import {
@@ -38,6 +38,13 @@ function fail(message: string): never {
 
 function deg(rad: number): number {
   return (rad * 180) / Math.PI;
+}
+
+/** 1 when the belly matches world up, -1 when it is fully inverted. */
+function bellyDot(facing: THREE.Vector3, up: THREE.Vector3, world: THREE.Vector3): number {
+  const hint = world.clone().addScaledVector(facing, -facing.dot(world));
+  if (hint.lengthSq() < 1e-4) return up.dot(world) >= 0 ? 1 : -1;
+  return up.dot(hint.normalize());
 }
 
 function angle(a: THREE.Vector3, b: THREE.Vector3): number {
@@ -4784,9 +4791,19 @@ function checkCameraSettings(): void {
     fail('shell collision off kept a long follow inside the sphere');
   }
   sim.tunables.camShell = true;
+  sim.tunables.camLeaveSphere = false;
   if (sim.getCameraPose(blankIntent()).position.length() > ARENA_RADIUS - CAMERA.wallClearance + 0.05) {
     fail('shell collision on let the camera leave the sphere');
   }
+  sim.tunables.camLeaveSphere = true;
+  if (sim.getCameraPose(blankIntent()).position.length() < ARENA_RADIUS + 1) {
+    fail('camera can leave sphere still clamped the boom');
+  }
+  sim.tunables.camLeaveSphere = false;
+  const saved = cameraSettingsBlob(tunables);
+  delete (saved as { camLeaveSphere?: boolean }).camLeaveSphere;
+  const legacy = parseCameraSettings(JSON.stringify(saved));
+  if (!legacy || legacy.camLeaveSphere) fail('an older camera save should keep the boom inside');
 
   human.position.set(0, 0, 0);
   human.facing.set(1, 0, 0);
@@ -4936,7 +4953,9 @@ function checkOrientationSoak(): void {
     const pose = recover.getCameraPose(blankIntent());
     if (pose.up.dot(world) < 0.05) fail('inverted body rolled the camera over');
   }
-  if (floater.up.dot(world) > -0.5) fail('the body self-righted without R');
+  if (bellyDot(floater.facing, floater.up, world) < 0.85) {
+    fail(`inverted body stayed rolled (${bellyDot(floater.facing, floater.up, world).toFixed(2)})`);
+  }
   const level = blankIntent();
   level.level = true;
   recover.step(dt, level);
@@ -5086,6 +5105,300 @@ function checkOrientationSoak(): void {
   if (maxRollStep > maxCam) fail(`soak roll step ${deg(maxRollStep).toFixed(1)}°`);
 }
 
+/**
+ * Yaw/pitch body on a world-up camera. Shell, a dive and return, a lap of
+ * the glass, a tackle, mixed sticks, and a fuzz. 12° is the picture step.
+ */
+function checkStableFrame(): void {
+  const dt = 1 / 60;
+  const world = new THREE.Vector3(0, 1, 0);
+  const stepLimit = (12 * Math.PI) / 180;
+  const shellR = ARENA_RADIUS - PLAYER.radius - 0.15;
+  const pitchOf = (facing: THREE.Vector3) => Math.asin(THREE.MathUtils.clamp(facing.dot(world), -1, 1));
+
+  const prep = () => {
+    const sim = new Simulation(defaultTunables());
+    sim.kickoffLock = 0;
+    sim.tunables.camRecenter = false;
+    sim.tunables.ballCam = false;
+    sim.tunables.camLeaveSphere = false;
+    sim.setSoloOpponent(false);
+    for (const p of sim.players) {
+      if (p.id !== sim.humanId) p.active = false;
+    }
+    const human = sim.getHuman();
+    human.velocity.set(0, 0, 0);
+    human.facing.set(0, 0, 1);
+    human.up.set(0, 1, 0);
+    human.position.set(shellR, 0, 0);
+    sim.yaw = 0;
+    sim.pitch = 0;
+    sim.noteLookEdit();
+    const chase = new ChaseRig();
+    const pose = sim.getCameraPose(blankIntent());
+    chase.snap(pose.position, pose.target, pose.up);
+    return { sim, human, chase };
+  };
+
+  const watch = (
+    label: string,
+    sim: Simulation,
+    human: ReturnType<Simulation['getHuman']>,
+    chase: ChaseRig,
+    prev: { face: THREE.Vector3; up: THREE.Vector3; look: THREE.Vector3 },
+    primed: { on: boolean },
+    minBelly: number,
+  ) => {
+    const pose = sim.getCameraPose(blankIntent());
+    const beforeQ = chase.quaternion.clone();
+    chase.step(pose.position, pose.target, pose.up, sim.tunables.camStiffness, sim.tunables.camSwivel, dt);
+    const look = new THREE.Vector3(0, 0, -1).applyQuaternion(chase.quaternion);
+    if (primed.on) {
+      const faceStep = angle(prev.face, human.facing);
+      const upStep = angle(prev.up, human.up);
+      const lookStep = angle(prev.look, look);
+      const camStep = beforeQ.angleTo(chase.quaternion);
+      if (faceStep > stepLimit) fail(`facing jumped ${deg(faceStep).toFixed(1)}° during ${label}`);
+      if (upStep > stepLimit) fail(`body up jumped ${deg(upStep).toFixed(1)}° during ${label}`);
+      if (lookStep > stepLimit) fail(`camera look jumped ${deg(lookStep).toFixed(1)}° during ${label}`);
+      if (camStep > stepLimit) fail(`camera basis jumped ${deg(camStep).toFixed(1)}° during ${label}`);
+    }
+    prev.face.copy(human.facing);
+    prev.up.copy(human.up);
+    prev.look.copy(look);
+    primed.on = true;
+    if (Math.abs(pitchOf(human.facing)) > BODY_PITCH_LIMIT + 0.03) {
+      fail(`pitch ${deg(pitchOf(human.facing)).toFixed(1)}° passed vertical during ${label}`);
+    }
+    const belly = bellyDot(human.facing, human.up, world);
+    if (belly < minBelly) fail(`body rolled during ${label} (${belly.toFixed(2)})`);
+    if (pose.up.dot(world) < -0.02) fail(`camera up flipped during ${label}`);
+    if (chase.up.dot(world) < -0.05) fail(`picture up flipped during ${label}`);
+    if (sim.cameraStaysInside() && chase.position.length() > ARENA_RADIUS - CAMERA.wallClearance + 0.25) {
+      fail(`camera left the shell during ${label}`);
+    }
+  };
+
+  const memory = () => ({
+    face: new THREE.Vector3(),
+    up: new THREE.Vector3(),
+    look: new THREE.Vector3(),
+  });
+
+  {
+    const { sim, human, chase } = prep();
+    human.velocity.set(0, 0, 9);
+    const prev = memory();
+    const primed = { on: false };
+    for (let i = 0; i < 160; i++) {
+      const intent = blankIntent();
+      intent.move.set(i % 40 < 20 ? 0.3 : -0.3, 0, 1);
+      intent.up = i % 50 < 15 ? 1 : i % 50 > 35 ? -1 : 0;
+      intent.lookDelta.x = i % 40 === 0 ? 0.08 : 0;
+      intent.lookDelta.y = i % 60 < 30 ? 0.02 : -0.02;
+      intent.aimStick = { x: i % 12 === 0 ? 0.7 : 0, y: 0 };
+      const before = i % 40 === 0 ? pictureAxes(sim.getCameraPose(blankIntent())) : null;
+      sim.applyFrameLook(intent);
+      if (before) {
+        const turned = pictureAxes(sim.getCameraPose(blankIntent()));
+        if (turned.forward.clone().sub(before.forward).dot(before.right) < 0.002) {
+          fail('mouse right turned left on the shell');
+        }
+      }
+      sim.step(dt, intent);
+      watch('shell hug', sim, human, chase, prev, primed, 0.8);
+    }
+  }
+
+  {
+    const { sim, human, chase } = prep();
+    human.position.set(0, 0, 0);
+    sim.pitch = -1.15;
+    sim.noteLookEdit();
+    chase.snap(
+      sim.getCameraPose(blankIntent()).position,
+      sim.getCameraPose(blankIntent()).target,
+      sim.getCameraPose(blankIntent()).up,
+    );
+    const prev = memory();
+    const primed = { on: false };
+    for (let i = 0; i < 80; i++) {
+      const intent = blankIntent();
+      intent.move.set(0, 0, 1);
+      intent.up = -1;
+      sim.applyFrameLook(intent);
+      sim.step(dt, intent);
+      watch('swim down', sim, human, chase, prev, primed, 0.8);
+    }
+    const low = human.position.y;
+    for (let i = 0; i < 100; i++) {
+      const intent = blankIntent();
+      intent.move.set(0, 0, 0.4);
+      intent.up = 1;
+      intent.lookDelta.y = -0.02;
+      sim.applyFrameLook(intent);
+      sim.step(dt, intent);
+      watch('back to center', sim, human, chase, prev, primed, 0.8);
+    }
+    if (human.position.y <= low + 0.3) fail('swim back never rose');
+    if (bellyDot(human.facing, human.up, world) < 0.9) fail('return left the body rolled');
+  }
+
+  {
+    const { sim, human, chase } = prep();
+    const prev = memory();
+    const primed = { on: false };
+    for (let i = 0; i < 200; i++) {
+      const flat = human.position.clone().setY(0);
+      if (flat.lengthSq() < 1) flat.set(1, 0, 0);
+      flat.normalize();
+      const tangent = new THREE.Vector3(flat.z, 0, -flat.x);
+      const wantYaw = Math.atan2(-tangent.z, -tangent.x);
+      let err = wantYaw - sim.yaw;
+      if (err > Math.PI) err -= Math.PI * 2;
+      if (err < -Math.PI) err += Math.PI * 2;
+      const axes = pictureAxes(sim.getCameraPose(blankIntent()));
+      const outward = human.position.clone();
+      const gap = shellR - outward.length();
+      outward.normalize();
+      const push = THREE.MathUtils.clamp(gap / 1.2, 0, 1);
+      const intent = blankIntent();
+      intent.move.set(outward.dot(axes.right) * (0.2 + push), 0, (1 - push) * 0.9 + outward.dot(axes.forward) * (0.3 + push));
+      intent.lookDelta.x = THREE.MathUtils.clamp(err, -0.04, 0.04);
+      sim.applyFrameLook(intent);
+      sim.step(dt, intent);
+      watch('edge circle', sim, human, chase, prev, primed, 0.8);
+    }
+  }
+
+  {
+    const { sim, human, chase } = prep();
+    const foe = sim.players.find((p) => p.id !== sim.humanId && p.team !== human.team);
+    if (!foe) fail('no opponent for the shell tackle');
+    foe.active = true;
+    foe.hasBall = false;
+    foe.burstTime = 0.45;
+    foe.checkMask = 0;
+    foe.position.set(shellR - 0.35, 0.2, 0.3);
+    human.position.set(shellR, 0, 0);
+    human.up.set(0, -1, 0);
+    human.facing.set(0, -0.35, 0.94).normalize();
+    human.velocity.set(0, -4, 10);
+    foe.burstDir.copy(human.position).sub(foe.position).normalize();
+    foe.velocity.copy(foe.burstDir).multiplyScalar(14);
+    const prev = memory();
+    const primed = { on: false };
+    let hit = false;
+    for (let i = 0; i < 80; i++) {
+      const intent = blankIntent();
+      intent.move.set(0.15, 0, 1);
+      sim.applyFrameLook(intent);
+      sim.step(dt, intent);
+      if (human.knockTime > 0 || human.staggerTime > 0) hit = true;
+      watch('shell tackle', sim, human, chase, prev, primed, i < 16 ? -1.05 : 0.35);
+    }
+    if (!hit) fail('tackle at the shell never connected');
+    if (bellyDot(human.facing, human.up, world) < 0.85) fail('tackle left the body rolled');
+  }
+
+  {
+    const { sim, human, chase } = prep();
+    const prev = memory();
+    const primed = { on: false };
+    let seed = 19;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 180; i++) {
+      const intent = blankIntent();
+      intent.move.set(rnd() * 2 - 1, 0, rnd() * 2 - 1);
+      intent.up = rnd() > 0.66 ? 1 : rnd() < 0.33 ? -1 : 0;
+      intent.lookDelta.x = (rnd() - 0.5) * 0.1;
+      intent.lookDelta.y = (rnd() - 0.5) * 0.08;
+      intent.aimStick = { x: rnd() * 2 - 1, y: rnd() * 2 - 1 };
+      intent.strafe = rnd() > 0.82;
+      intent.burst = i % 40 === 0;
+      if (i % 30 === 0) {
+        const before = pictureAxes(sim.getCameraPose(blankIntent()));
+        intent.lookDelta.x = 0.07;
+        sim.applyFrameLook(intent);
+        const turned = pictureAxes(sim.getCameraPose(blankIntent()));
+        if (turned.forward.clone().sub(before.forward).dot(before.right) < 0.002) {
+          fail('mixed input mouse-right left the screen');
+        }
+        const upIntent = blankIntent();
+        upIntent.lookDelta.y = -0.06;
+        const upBefore = pictureAxes(sim.getCameraPose(blankIntent()));
+        sim.applyFrameLook(upIntent);
+        const pitched = pictureAxes(sim.getCameraPose(blankIntent()));
+        if (Math.abs(sim.pitch) < 1.35 && pitched.forward.clone().sub(upBefore.forward).dot(upBefore.up) < 0.002) {
+          fail('mixed input mouse-up left the screen');
+        }
+      } else {
+        sim.applyFrameLook(intent);
+      }
+      sim.step(dt, intent);
+      watch('mixed input', sim, human, chase, prev, primed, 0.75);
+    }
+  }
+
+  {
+    let seed = 41;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const unit = () => {
+      const v = new THREE.Vector3(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1);
+      if (v.lengthSq() < 1e-6) v.set(0, 0, 1);
+      return v.normalize();
+    };
+    for (let episode = 0; episode < 12; episode++) {
+      const { sim, human, chase } = prep();
+      human.facing.copy(unit());
+      human.up.copy(unit());
+      human.up.addScaledVector(human.facing, -human.up.dot(human.facing));
+      if (human.up.lengthSq() < 1e-6) human.up.set(0, 1, 0);
+      else human.up.normalize();
+      if (rnd() > 0.45) human.up.negate();
+      human.position.copy(unit()).multiplyScalar(rnd() > 0.5 ? shellR : shellR * rnd());
+      human.velocity.copy(unit()).multiplyScalar(rnd() * 14);
+      sim.yaw = rnd() * Math.PI * 2;
+      sim.pitch = (rnd() * 2 - 1) * 1.2;
+      sim.noteLookEdit();
+      const pose0 = sim.getCameraPose(blankIntent());
+      chase.snap(pose0.position, pose0.target, pose0.up);
+      let prevUp = human.up.clone();
+      let primed = false;
+      for (let i = 0; i < 40; i++) {
+        const intent = blankIntent();
+        intent.move.set(rnd() * 2 - 1, 0, rnd() * 2 - 1);
+        intent.up = rnd() > 0.5 ? 1 : -1;
+        intent.lookDelta.x = (rnd() - 0.5) * 0.08;
+        intent.lookDelta.y = (rnd() - 0.5) * 0.06;
+        sim.applyFrameLook(intent);
+        sim.step(dt, intent);
+        const pose = sim.getCameraPose(blankIntent());
+        const beforeQ = chase.quaternion.clone();
+        chase.step(pose.position, pose.target, pose.up, sim.tunables.camStiffness, sim.tunables.camSwivel, dt);
+        if (primed) {
+          const upStep = angle(prevUp, human.up);
+          if (upStep > stepLimit) fail(`fuzz body snapped ${deg(upStep).toFixed(1)}° in episode ${episode}`);
+          if (beforeQ.angleTo(chase.quaternion) > stepLimit) {
+            fail(`fuzz camera snapped in episode ${episode}`);
+          }
+        }
+        prevUp.copy(human.up);
+        primed = true;
+        if (Math.abs(pitchOf(human.facing)) > BODY_PITCH_LIMIT + 0.03) fail(`fuzz pitch passed vertical in episode ${episode}`);
+        if (pose.up.dot(world) < -0.02 || chase.up.dot(world) < -0.05) fail(`fuzz camera flipped in episode ${episode}`);
+      }
+      if (bellyDot(human.facing, human.up, world) < 0.8) fail(`fuzz left the body rolled in episode ${episode}`);
+    }
+  }
+}
+
 export function runRotationChecks(): void {
   checkRotateToward();
   checkUpPole();
@@ -5159,6 +5472,7 @@ export function runRotationChecks(): void {
   checkScreenSteering();
   checkVerticalLook();
   checkOrientationSoak();
+  checkStableFrame();
   checkRlCamera();
   checkCamera(false, false);
   checkCamera(false, true);

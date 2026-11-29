@@ -30,16 +30,18 @@ import { GoalieAI, goalieSkill01, goalieSwimSpeed } from '../ai/GoalieAI';
 import { TeammateAI } from '../ai/TeammateAI';
 import {
   authoritativeUp,
+  clampForwardPitch,
   clampMagnitude,
   damp,
   goalCenter,
+  lockUpright,
   lookBasis,
   rotateBy,
   rotateToward,
   pullInsideSphere,
   chaseBoom,
   clampLookPitch,
-  transportUp,
+  screenUp,
 } from './math';
 import { fumbleChance, inCatchCone, segmentHitsCone } from './catch';
 import {
@@ -1080,13 +1082,9 @@ export class Simulation {
     this.appliedYaw = this.yaw;
     this.appliedPitch = this.pitch;
     const swivel = Math.max(1, this.tunables.camSwivel);
-    const prev = this.tmp.prevFacing.copy(this.viewForward);
     rotateToward(this.viewForward, desired.forward, swivel, dt);
-    transportUp(this.viewUp, prev, this.viewForward);
-    rotateToward(this.viewUp, desired.up, swivel, dt);
-    this.viewUp.addScaledVector(this.viewForward, -this.viewUp.dot(this.viewForward));
-    if (this.viewUp.lengthSq() < 1e-8) this.viewUp.copy(desired.up);
-    else this.viewUp.normalize();
+    // World up for this forward. Carrying the old up is what rolled the picture.
+    screenUp(this.viewForward, desired.worldUp, desired.up, this.viewUp);
   }
 
   /** Mouse-wheel aim range. Call once per rendered frame, not per physics step. */
@@ -1120,11 +1118,15 @@ export class Simulation {
     const external = this.appliedYaw !== this.yaw || this.appliedPitch !== this.pitch;
     if (!this.viewReady || (!this.easeLook && external)) this.easeView(0);
     const forward = this.viewForward.clone();
-    const up = this.viewUp.clone();
+    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
+    const up = new THREE.Vector3();
+    // Stick and chase share this frame. It is world up, not the swimmer's belly.
+    screenUp(forward, worldUp, this.viewUp, up);
+    this.viewUp.copy(up);
     const right = new THREE.Vector3().crossVectors(forward, up);
     if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
     else right.normalize();
-    return { forward, right, up, worldUp: authoritativeUp(this.tunables.goalAxisUp) };
+    return { forward, right, up, worldUp };
   }
 
   private movePlayer(
@@ -1245,11 +1247,12 @@ export class Simulation {
       if (target.lengthSq() < 1e-8) target.copy(swim);
       else target.normalize();
     }
+    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
+    clampForwardPitch(target, worldUp, undefined, player.facing);
 
     let speedCap = Math.max(0.2, this.tunables.bodyTurnRate);
     if (player.hasBall) speedCap *= PLAYER.carrierTurnMult;
     const smooth = Math.max(0.04, this.tunables.turnSmooth);
-    this.tmp.prevFacing.copy(player.facing);
     const dot = THREE.MathUtils.clamp(player.facing.dot(target), -1, 1);
     const theta = Math.acos(dot);
     const response = theta < 1e-4 ? 0 : Math.min(speedCap, theta / smooth);
@@ -1259,7 +1262,7 @@ export class Simulation {
     const step = Math.min(theta, player.turnOmega * dt);
     player.turnOmega = dt > 0 ? step / dt : 0;
     rotateBy(player.facing, target, step);
-    transportUp(player.up, this.tmp.prevFacing, player.facing);
+    lockUpright(player.facing, player.up, worldUp);
   }
 
   private playPose(player: PlayerState, pose: ActionPose, seconds: number): void {
@@ -1297,6 +1300,7 @@ export class Simulation {
     const intoGoal = -this.goalieInward(player.team).z;
     if (this.ball.velocity.z * intoGoal < 3 && !this.ball.arc) return;
     rotateToward(player.facing, to.normalize(), 5.5, dt);
+    lockUpright(player.facing, player.up, authoritativeUp(this.tunables.goalAxisUp));
   }
 
   /** Pass to a field teammate, or clear up the pool when nobody is there. */
@@ -1880,8 +1884,10 @@ export class Simulation {
   private beginShotAim(): void {
     const human = this.getHuman();
     const basis = this.cameraBasis();
+    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
     human.facing.copy(basis.forward);
-    human.up.copy(basis.up);
+    clampForwardPitch(human.facing, worldUp, undefined, basis.forward);
+    lockUpright(human.facing, human.up, worldUp);
     this.stickBallToHand(human);
     this.lockedAim.copy(basis.forward);
     if (this.lockedAim.lengthSq() < 1e-8) this.lockedAim.set(0, 0, 1);
@@ -3273,6 +3279,31 @@ export class Simulation {
     return this.isZoomOut(intent);
   }
 
+  /** Shell clamp is on unless the player asked the boom to sit outside. */
+  cameraStaysInside(): boolean {
+    return this.tunables.camShell && !this.tunables.camLeaveSphere;
+  }
+
+  /** Pitch, roll, and whether the chase boom is outside the shell. Debug HUD only. */
+  debugOrientation(zoomed = false): string {
+    const human = this.getHuman();
+    const world = authoritativeUp(this.tunables.goalAxisUp);
+    const pitch = Math.asin(THREE.MathUtils.clamp(human.facing.dot(world), -1, 1));
+    const upright = this.tmp.camUp.copy(world).addScaledVector(human.facing, -world.dot(human.facing));
+    let roll = 0;
+    if (upright.lengthSq() > 1e-6) {
+      upright.normalize();
+      const right = this.tmp.side.crossVectors(human.facing, upright);
+      if (right.lengthSq() > 1e-8) roll = Math.atan2(human.up.dot(right), human.up.dot(upright));
+    }
+    const basis = this.cameraBasis();
+    const pose = this.getCameraPose({ zoomOut: zoomed } as InputIntent);
+    const outside = pose.position.length() > ARENA_RADIUS + 0.05;
+    const deg = (rad: number) => (rad * 180) / Math.PI;
+    const shell = ARENA_RADIUS - human.position.length();
+    return `pitch ${deg(pitch).toFixed(0)}°  roll ${deg(roll).toFixed(0)}°  cam ${basis.up.dot(world).toFixed(2)}  shell ${shell.toFixed(2)}  view ${outside ? 'outside' : 'inside'}`;
+  }
+
   getCameraPose(intent: InputIntent): {
     position: THREE.Vector3;
     target: THREE.Vector3;
@@ -3292,7 +3323,8 @@ export class Simulation {
     const height =
       (zoom ? CAMERA.zoomOutHeight : this.tunables.camHeight + catch01 * (CAMERA.catchHeight - CAMERA.chaseHeight)) +
       0.3 * shoulder01;
-    const shellLimit = this.tunables.camShell ? ARENA_RADIUS - CAMERA.wallClearance : ARENA_RADIUS * 8;
+    const contain = this.cameraStaysInside();
+    const shellLimit = contain ? ARENA_RADIUS - CAMERA.wallClearance : ARENA_RADIUS * 8;
     const position = chaseBoom(
       new THREE.Vector3(),
       human.position,
@@ -3305,7 +3337,7 @@ export class Simulation {
     );
     if (Math.abs(this.shoulderLateral) > 1e-4) {
       position.addScaledVector(basis.right, this.shoulderLateral * (1 - catch01));
-      if (this.tunables.camShell && position.lengthSq() > shellLimit * shellLimit) {
+      if (contain && position.lengthSq() > shellLimit * shellLimit) {
         pullInsideSphere(position, human.position, position, shellLimit);
       }
     }
