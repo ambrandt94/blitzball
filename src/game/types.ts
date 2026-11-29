@@ -144,6 +144,14 @@ export interface Tunables {
   swimAnim: boolean;
   /** Speed multiplier while right-click strafe/aim is held. */
   strafeSpeedMult: number;
+  /** Extra speed scale while right-click is the goalie guard (W/S are world up/down). */
+  goalieGuardSpeed: number;
+  /** How far the guard aim must leave centre before the catch is high, low, left, or right. */
+  catchAimDeadzone: number;
+  /** Seconds a grab swipe holds the arms out. */
+  catchSwipeTime: number;
+  /** Seconds the catch bubble stays around the ball. */
+  catchGizmoTime: number;
   /** Look-ray distance from the hand to the marker when an aim starts. */
   arcAimDistance: number;
   /** World units per second WASD slides the aim marker. */
@@ -405,6 +413,10 @@ export interface PlayerState {
   hitBurst: number;
   /** Right-click held with empty hands: squared up, not yet reaching. */
   catchStance: boolean;
+  /** Reach chosen for the swipe that is playing. */
+  catchDir: 'high' | 'low' | 'left' | 'right' | 'centre';
+  /** 1 when a grab swipe starts, falls to 0. The arms follow catchDir. */
+  swipe: number;
   /** Squared up and reaching. Passes in the cone stick; a click deflects. */
   catchReady: boolean;
   /** Seconds left on the deflect slap. The view pushes the hands out. */

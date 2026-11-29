@@ -302,6 +302,10 @@ export function defaultTunables(): Tunables {
     swimAnimAmount: PLAYER.swimAnimAmount,
     swimAnim: true,
     strafeSpeedMult: PLAYER.strafeSpeedMult,
+    goalieGuardSpeed: 1,
+    catchAimDeadzone: 0.34,
+    catchSwipeTime: 0.34,
+    catchGizmoTime: 0.45,
     arcAimDistance: SHOT_ARC.aimDistance,
     arcAimSpeed: SHOT_ARC.aimSpeed,
     arcBendSpeed: SHOT_ARC.bendSpeed,
@@ -797,6 +801,13 @@ export class DevPanel {
       this.range('Arena radius', 'arenaRadius', 44, 96, 0.5);
       this.bool('Sunbeams', 'showSunbeams');
       this.range('Sunbeam strength', 'sunbeamIntensity', 0, 1.5, 0.05);
+    });
+
+    this.section('Goalie catch', 'goalie-catch', () => {
+      this.range('Guard speed', 'goalieGuardSpeed', 0.4, 1.8, 0.05);
+      this.range('Aim deadzone', 'catchAimDeadzone', 0.08, 0.7, 0.01);
+      this.range('Swipe time', 'catchSwipeTime', 0.12, 0.7, 0.01);
+      this.range('Catch bubble time', 'catchGizmoTime', 0.15, 0.9, 0.01);
     });
 
     this.section('Ball / Physics', 'ball', () => {
