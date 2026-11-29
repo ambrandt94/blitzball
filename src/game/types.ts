@@ -144,6 +144,13 @@ export interface Tunables {
   swimAnim: boolean;
   /** Speed multiplier while right-click strafe/aim is held. */
   strafeSpeedMult: number;
+  /**
+   * At the camera pitch cap, how far forward-swim leaves the camera ray
+   * toward straight up or straight down. 1 is fully vertical.
+   */
+  limitClimb: number;
+  /** How strongly Space and Ctrl rise and sink against WASD. */
+  riseWeight: number;
   /** Extra speed scale while right-click is the goalie guard (W/S are world up/down). */
   goalieGuardSpeed: number;
   /** How far the guard aim must leave centre before the catch is high, low, left, or right. */

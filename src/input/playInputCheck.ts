@@ -204,6 +204,79 @@ function assertUpright(sim: Simulation, label: string): void {
   if (Math.abs(sim.pitch) > LOOK_PITCH_LIMIT + 1e-3) fail(`${label}: pitch passed the cap`);
 }
 
+function chasedPicture(
+  sim: Simulation,
+  chase: ChaseRig,
+  stiffness: number,
+): { forward: THREE.Vector3; up: THREE.Vector3 } {
+  const pose = sim.getCameraPose(blank());
+  chase.step(pose.position, pose.target, pose.up, stiffness, sim.tunables.camSwivel, 1 / 60);
+  return {
+    forward: new THREE.Vector3(0, 0, -1).applyQuaternion(chase.quaternion),
+    up: chase.up.clone(),
+  };
+}
+
+/** Hold the ball, sit on the pitch cap, and sweep the mouse sideways. */
+function sweepAtCap(sim: Simulation, rig: Harness, mouseY: number, label: string): void {
+  const human = sim.getHuman();
+  human.hasBall = true;
+  sim.ball.possession = 'held';
+  sim.ball.ownerId = human.id;
+  sim.ball.position.copy(human.position).add(new THREE.Vector3(0.2, 0.3, 0.6));
+  sim.tunables.ballCam = false;
+  for (let i = 0; i < 36; i++) {
+    rig.mouse(0, mouseY);
+    play(sim, rig.input.sample(1 / 60));
+  }
+  if (Math.abs(Math.abs(sim.pitch) - LOOK_PITCH_LIMIT) > 0.03) {
+    fail(`${label} pitch sat at ${((sim.pitch * 180) / Math.PI).toFixed(1)}°`);
+  }
+  for (const stiffness of [0.9, 0.15]) {
+    sim.tunables.camStiffness = stiffness;
+    const chase = new ChaseRig();
+    chasedPicture(sim, chase, stiffness);
+    for (const px of [6, 24, 80]) {
+      for (let i = 0; i < 16; i++) {
+        const before = chasedPicture(sim, chase, stiffness);
+        rig.mouse(i % 2 === 0 ? px : -px, Math.sign(mouseY) * 3);
+        const intent = rig.input.sample(1 / 60);
+        play(sim, intent);
+        const after = chasedPicture(sim, chase, stiffness);
+        if (after.up.dot(world) <= 0) fail(`${label} camera up flipped on a ${px}px sweep`);
+        const turn = before.forward.angleTo(after.forward);
+        const explained = Math.hypot(intent.lookDelta.x, intent.lookDelta.y);
+        if (turn > explained + (8 * Math.PI) / 180) {
+          fail(
+            `${label} view jumped ${((turn * 180) / Math.PI).toFixed(1)}° on a ${px}px sweep at stiffness ${stiffness}`,
+          );
+        }
+        const rendered = Math.abs(Math.asin(THREE.MathUtils.clamp(after.forward.dot(world), -1, 1)));
+        if (rendered > LOOK_PITCH_LIMIT + 0.04) fail(`${label} rendered pitch passed the cap`);
+      }
+    }
+  }
+  human.velocity.set(0, 0, 0);
+  rig.key('KeyW', true);
+  for (let i = 0; i < 24; i++) play(sim, rig.input.sample(1 / 60));
+  rig.key('KeyW', false);
+  const speed = human.velocity.length();
+  if (speed < 1) fail(`${label} did not swim at the cap`);
+  const climb = human.velocity.y / speed;
+  const cameraClimb = Math.sin(sim.pitch);
+  if (sim.pitch > 0 && climb < Math.max(0.99, cameraClimb + 0.01)) {
+    fail(`${label} forward swim did not climb past the camera`);
+  }
+  if (sim.pitch < 0 && climb > Math.min(-0.99, cameraClimb - 0.01)) {
+    fail(`${label} forward swim did not dive past the camera`);
+  }
+  human.velocity.set(0, 0, 0);
+  rig.key('Space', true);
+  for (let i = 0; i < 12; i++) play(sim, rig.input.sample(1 / 60));
+  rig.key('Space', false);
+  if (human.velocity.y < 1) fail(`${label} Space did not rise`);
+}
+
 export function runPlayInputChecks(): void {
   const rig = mount();
   try {
@@ -239,6 +312,10 @@ export function runPlayInputChecks(): void {
 
     checkBallCamHold();
     checkGrabDoesNotThrow(rig);
+    const pole = freshSim();
+    sweepAtCap(pole, rig, -28, 'looking up');
+    const nadir = freshSim();
+    sweepAtCap(nadir, rig, 28, 'looking down');
   } finally {
     rig.restore();
   }
