@@ -216,6 +216,10 @@ export class Game {
       if (shot === 'windup' || shot === 'bank') this.poseStill();
     }
 
+    const ballCamBtn = document.getElementById('ball-cam');
+    ballCamBtn?.addEventListener('click', () => {
+      this.tunables.ballCam = !this.tunables.ballCam;
+    });
     this.scoreA = document.getElementById('score-a')!;
     this.scoreB = document.getElementById('score-b')!;
     this.clockEl = document.getElementById('clock');
@@ -478,6 +482,12 @@ export class Game {
       this.clockEl.textContent = `${minutes}:${seconds.toString().padStart(2, '0')}`;
     }
     this.status.textContent = this.sim.match.statusMessage;
+    const ballCamBtn = document.getElementById('ball-cam');
+    if (ballCamBtn) {
+      const on = this.tunables.ballCam;
+      ballCamBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      ballCamBtn.textContent = on ? 'Ball cam' : 'Ball cam off';
+    }
     this.goalBanner?.classList.toggle('show', this.sim.goalCelebrate > 0);
 
     const b = this.sim.ball;
