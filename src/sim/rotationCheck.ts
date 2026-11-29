@@ -245,7 +245,7 @@ function checkPreviewMatchesFlight(): void {
     release.strafe = kickHold;
     sim.step(1 / 60, release);
     let guard = 0;
-    while (!sim.ball.arc && guard < 12) {
+    while (!sim.ball.arc && guard < 90) {
       sim.step(1 / 60, release);
       guard++;
     }
@@ -357,7 +357,7 @@ function checkCurveAimOffset(): void {
     const ghostEnd = end.clone();
     sim.step(1 / 60, release);
     let waited = 0;
-    while (!sim.ball.arc && waited < 12) {
+    while (!sim.ball.arc && waited < 90) {
       sim.step(1 / 60, release);
       waited++;
     }
@@ -455,7 +455,7 @@ function checkFlightReach(): void {
     release.strafe = kick;
     sim.step(1 / 60, release);
     let waited = 0;
-    while (!sim.ball.arc && waited < 12) {
+    while (!sim.ball.arc && waited < 90) {
       sim.step(1 / 60, release);
       waited++;
     }
@@ -997,6 +997,7 @@ function checkArcFlight(): void {
   if (!last || last.distanceTo(target) > 0.05) fail('preview does not end on the marker');
   const release = blankIntent();
   sim.step(1 / 60, release);
+  untilThrown(sim);
   if (!sim.ball.arc) fail('release did not start the arc');
   let guard = 0;
   while (sim.ball.arc && guard < 500) {
@@ -1590,7 +1591,7 @@ function checkKick(): void {
     throwSim.step(1 / 60, throwing);
   }
   const releaseThrow = blankIntent();
-  throwSim.step(1 / 60, releaseThrow);
+  for (let i = 0; i < 80 && !throwSim.ball.arc; i++) throwSim.step(1 / 60, releaseThrow);
   const thrown = throwSim.ball.arc;
   if (!thrown) fail('equal-power throw did not launch');
   const throwTravel = thrown.p0.distanceTo(thrown.p2);
@@ -1942,6 +1943,7 @@ function checkArcShotLeavesThrower(): void {
   if (!sim.shotAim.active) fail('shot did not aim');
   if (sim.charge.amount < 0.95) fail('leaving shot did not charge');
   sim.step(1 / 60, blankIntent());
+  untilThrown(sim);
   if (human.hasBall) fail('shot did not leave the hand');
   for (let i = 0; i < 40; i++) {
     sim.step(1 / 60, blankIntent());
@@ -2288,7 +2290,7 @@ function checkHoldStartsStraight(): void {
     release.strafe = kick;
     sim.step(1 / 60, release);
     let guard = 0;
-    while (!sim.ball.arc && guard < 12) {
+    while (!sim.ball.arc && guard < 90) {
       sim.step(1 / 60, release);
       guard++;
     }
@@ -2384,6 +2386,7 @@ function checkStraightHold(): void {
     if (kick) continue;
     const release = blankIntent();
     sim.step(1 / 60, release);
+    untilThrown(sim);
     const aim = b.clone().sub(a);
     if (aim.lengthSq() < 1e-6) fail(`${label} preview had no length`);
     aim.normalize();
@@ -2501,6 +2504,7 @@ function checkCurveCircle(): void {
   const ghost = flown.chargeGhost.map((p) => p.clone());
   const landing = flown.landingMarker.position.clone();
   flown.step(1 / 60, blankIntent());
+  untilThrown(flown);
   const arc = flown.ball.arc;
   if (!arc) fail('curved throw did not fly');
   const point = new THREE.Vector3();
@@ -2631,6 +2635,7 @@ function checkPowerMeter(): void {
     for (let i = 0; i < steps; i++) shot.sim.step(1 / 60, shot.hold);
     const locked = shot.sim.charge.amount;
     shot.sim.step(1 / 60, blankIntent());
+    untilThrown(shot.sim);
     if (!shot.sim.ball.arc) fail('release did not throw');
     if (Math.abs(shot.sim.charge.amount) > 0.001) fail('meter kept running after release');
     if (Math.abs(locked - steps / 60) > 0.04) fail(`release did not lock power ${locked.toFixed(2)}`);
@@ -2755,6 +2760,7 @@ function checkTeammateLock(): void {
   sim.applyFrameLook(look, 1);
   if (sim.shotAim.bendRight < 0.15 * sim.tunables.arcBendSpeed) fail('lock ate the mouse bend');
   sim.step(1 / 60, blankIntent());
+  untilThrown(sim);
   if (sim.ball.arc?.receiverId !== mate.id) fail('release did not throw to the teammate');
   let guard = 0;
   const fly = blankIntent();
@@ -3088,6 +3094,7 @@ function checkGoalBoundArc(): void {
   off.addScaledVector(chord, -off.dot(chord));
   if (off.length() < 0.6) fail('goal-bound arc lost its curve');
   sim.step(1 / 60, blankIntent());
+  untilThrown(sim);
   if (!sim.ball.arc) fail('goal-bound release did not throw');
   sim.updateAimPresentation(blankIntent(), 1 / 60);
   if (!sim.catchBeacon.visible) fail('flight hid the catch beacon');
@@ -3645,6 +3652,7 @@ function checkThrowAim(): void {
   }
   if (sim.charge.amount < 0.2) fail(`power did not charge during the throw (${sim.charge.amount.toFixed(2)})`);
   sim.step(1 / 60, blankIntent());
+  untilThrown(sim);
   if (!sim.ball.arc) fail('release did not throw');
   if (sim.charge.active) fail('power kept charging after release');
 }
@@ -3699,6 +3707,7 @@ function checkThrowPower(): void {
     fail('press did not reset the curve');
   }
   straight.sim.step(1 / 60, blankIntent());
+  untilThrown(straight.sim);
   if (!straight.sim.ball.arc) fail('click did not throw');
   const side = shotSide(straight.sim);
   if (Math.abs(side) > 0.08) fail(`no-movement throw curved ${side.toFixed(2)}`);
@@ -3912,38 +3921,111 @@ function checkCarryPalm(): void {
   if (checkSim.ball.velocity.z < 6) fail('checked palm ball was not thrown forward');
 }
 
-/** Soft and full throws are different poses, and the release starts on the windup. */
+/** The overhand braces, cocks behind the head, then lunges. The release starts on that lunge. */
+function checkOverhandAndDropkick(): void {
+  const sim = new Simulation(defaultTunables());
+  sim.kickoffLock = 0;
+  quietRoster(sim);
+  sim.tunables.powerMode = 'hold';
+  sim.tunables.shotPowerRate = 1;
+  const human = sim.getHuman();
+  human.position.set(0, 0, 0);
+  human.velocity.set(8, 0, 6);
+  human.facing.set(0, 0, 1);
+  human.up.set(0, 1, 0);
+  human.hasBall = true;
+  sim.ball.possession = 'held';
+  sim.ball.ownerId = human.id;
+  sim.ball.velocity.copy(human.velocity);
+  sim.yaw = 0;
+  sim.pitch = 0;
+  const hold = blankIntent();
+  hold.shootHeld = true;
+  sim.step(1 / 60, hold);
+  if (sim.throwClock() < 0) fail('shot press did not start the overhand');
+  const early = blankIntent();
+  for (let i = 0; i < 8; i++) sim.step(1 / 60, early);
+  if (!human.hasBall) fail('letting go during the brace threw');
+  if (human.velocity.length() > 2) fail(`the brace did not kill the drift (${human.velocity.length().toFixed(2)})`);
+  const cockAt = Math.floor(sim.tunables.throwWindup * 0.52 * 60);
+  for (let i = 0; i < cockAt; i++) sim.step(1 / 60, early);
+  if (!human.hasBall) fail('the ball left before the lunge');
+  if (sim.throwClock() < 0.4) fail('the wind-up clock did not advance after release');
+  untilThrown(sim);
+  if (human.hasBall || !sim.ball.arc) fail('the lunge did not release the ball');
+  if (human.actionPose !== 'shoot') fail('the release did not play the throw');
+
+  const kick = new Simulation(defaultTunables());
+  kick.kickoffLock = 0;
+  quietRoster(kick);
+  const kicker = kick.getHuman();
+  kicker.position.set(0, 0, 0);
+  kicker.velocity.set(0, 0, 0);
+  kicker.facing.set(0, 0, 1);
+  kicker.up.set(0, 1, 0);
+  kicker.hasBall = true;
+  kick.ball.possession = 'held';
+  kick.ball.ownerId = kicker.id;
+  kick.ball.claimLock = 0;
+  kick.yaw = 0;
+  const loose = blankIntent();
+  loose.kickHeld = true;
+  kick.step(1 / 60, loose);
+  if (kick.shotAim.active) fail('the dropkick opened a throw');
+  if (kick.dropKickPhase(kicker.id) < 0) fail('C did not start a dropkick');
+  const up = blankIntent();
+  let tossed = false;
+  for (let i = 0; i < 80; i++) {
+    kick.step(1 / 60, up);
+    if (!kicker.hasBall) tossed = true;
+    if (kick.ball.arc) break;
+  }
+  if (!tossed) fail('the dropkick kept the ball in the hand');
+  if (!kick.ball.arc) fail('the straight leg did not strike');
+  const free = new Simulation(defaultTunables());
+  free.kickoffLock = 0;
+  quietRoster(free);
+  free.getHuman().hasBall = false;
+  free.ball.possession = 'free';
+  free.ball.ownerId = null;
+  free.ball.position.set(0, 0, 3);
+  const stray = blankIntent();
+  stray.kickHeld = true;
+  free.step(1 / 60, stray);
+  if (free.dropKickPhase(free.getHuman().id) >= 0) fail('a loose ball started a dropkick');
+}
+
+function untilThrown(sim: Simulation): void {
+  const up = blankIntent();
+  for (let i = 0; i < 90 && sim.getHuman().hasBall; i++) sim.step(1 / 60, up);
+}
+
 function checkThrowPoses(): void {
-  const low = sampleThrowPose(0, -1, false, 0, 0, true);
-  const high = sampleThrowPose(1, -1, false, 0, 0, true);
-  const cradle = Math.hypot(low.handX + 0.16, low.handY - 0.2, low.handZ - 0.5);
-  if (cradle > 0.28) fail(`soft windup left the cradle (${cradle.toFixed(2)})`);
-  if (!(high.handZ < low.handZ - 0.2)) fail('full windup did not cock the hand back');
-  if (Math.abs(high.chestYaw) < Math.abs(low.chestYaw) + 0.2) fail('full windup did not twist the chest');
-  if (high.offWeight < 0.6) fail('full windup did not bring the off arm in');
-  if (low.offWeight > 0.35) fail('soft windup pulled the off arm off the stroke');
+  const brace = sampleThrowPose(0, -1, false, 0, 0, true);
+  const cock = sampleThrowPose(0.52, -1, false, 0, 0, true);
+  const lunge = sampleThrowPose(1, -1, false, 0, 0, true);
+  if (brace.handZ > 0.3 || brace.offZ > 0.3) fail('brace did not snap the arms in');
+  if (!(cock.handZ < -0.2)) fail(`wind-up did not take the ball behind the head (${cock.handZ.toFixed(2)})`);
+  if (!(cock.offZ > 0.4)) fail('free arm did not reach forward');
+  if (!(cock.lean < -0.2)) fail('wind-up did not arch the back');
+  if (!(lunge.handZ > cock.handZ + 0.6)) fail('lunge did not bring the arm toward the target');
+  if (!(lunge.lean > 0.2)) fail('lunge did not pitch the chest forward');
+  if (Math.abs(cock.chestYaw) < 0.2) fail('wind-up did not twist the chest');
 
   const letGo = sampleThrowPose(1, 0, false, 0, 0, true);
-  const popped = Math.hypot(letGo.handX - high.handX, letGo.handY - high.handY, letGo.handZ - high.handZ);
-  if (popped > 0.02) fail(`release popped off the windup (${popped.toFixed(3)})`);
-
-  const snap = sampleThrowPose(1, 0.25, false, 0, 0, true);
-  if (snap.handZ < high.handZ + 0.15) fail('full throw did not snap the hand forward');
-  const softSnap = sampleThrowPose(0, 0.25, false, 0, 0, true);
-  const fullArc = Math.hypot(snap.handX - high.handX, snap.handY - high.handY, snap.handZ - high.handZ);
-  const softArc = Math.hypot(softSnap.handX - low.handX, softSnap.handY - low.handY, softSnap.handZ - low.handZ);
-  if (fullArc < softArc + 0.15) fail('full throw arc was not larger than the soft flick');
+  const popped = Math.hypot(letGo.handX - lunge.handX, letGo.handY - lunge.handY, letGo.handZ - lunge.handZ);
+  if (popped > 0.02) fail(`release popped off the lunge (${popped.toFixed(3)})`);
 
   const done = sampleThrowPose(1, 1, false, 0, 0, true);
   if (done.armWeight > 0.02) fail('follow-through did not blend back into the stroke');
 
   const pass = sampleThrowPose(1, -1, true, 0, 0, true);
-  if (pass.handZ < high.handZ + 0.2) fail('a pass windup was as cocked as a full shot');
+  if (pass.handZ < cock.handZ + 0.4) fail('a pass reached behind the head like a shot');
 
   const straight = sampleThrowPose(0.8, -1, false, 0, 0, true);
   const curved = sampleThrowPose(0.8, -1, false, 1, 0, true);
   if (!(curved.handX < straight.handX - 0.02)) fail('curve did not lead the throwing hand');
-  const left = sampleThrowPose(1, -1, false, 0, 0, false);
+  const left = sampleThrowPose(0.52, -1, false, 0, 0, false);
   if (left.handX <= 0.02) fail('left throw arm did not mirror');
   if (left.chestYaw < 0.2) fail('left throw did not mirror the chest');
 
@@ -3969,6 +4051,9 @@ function checkThrowPoses(): void {
   press.shootHeld = true;
   soft.step(1 / 60, press);
   soft.step(1 / 60, blankIntent());
+  if (!swimmer.hasBall) fail('releasing before the lunge threw early');
+  const up = blankIntent();
+  for (let i = 0; i < 80 && swimmer.hasBall; i++) soft.step(1 / 60, up);
   if (swimmer.actionPose !== 'shoot') fail('soft release did not play the throw');
   if (swimmer.actionPoseDuration < 0.24 || swimmer.actionPoseDuration > 0.32) {
     fail(`soft follow-through was ${swimmer.actionPoseDuration.toFixed(3)}s`);
@@ -3980,6 +4065,7 @@ function checkThrowPoses(): void {
   fillThrow(sim, hold);
   if (human.actionPose !== 'hold') fail('a full charge left the carry pose');
   sim.step(1 / 60, blankIntent());
+  untilThrown(sim);
   const posed: string = human.actionPose;
   if (posed !== 'shoot') fail('full release did not play the throw');
   if (human.actionPoseDuration < 0.42) fail(`full follow-through was short (${human.actionPoseDuration.toFixed(3)}s)`);
@@ -4013,6 +4099,7 @@ function checkAimPowerModes(): void {
   if (aimed.sim.shotAim.bendRight <= bendBefore + 0.5) fail('target mode ignored sideways curve');
   const spot = aimed.sim.shotAim.target.clone();
   aimed.sim.step(1 / 60, blankIntent());
+  untilThrown(aimed.sim);
   if (aimed.human.hasBall) fail('target release did not throw');
   let best = aimed.sim.ball.position.distanceTo(spot);
   for (let i = 0; i < 150; i++) {
@@ -4200,6 +4287,8 @@ function windupRig(): { group: THREE.Group; rig: SwimmerRig } {
     armLag: spring1(),
     legLag: spring1(),
     prevFacing: new THREE.Vector3(),
+    throwOverhand: null,
+    kickDrop: null,
   };
   return { group, rig };
 }
@@ -5469,6 +5558,7 @@ export function runRotationChecks(): void {
   checkThrowPower();
   checkCarryPalm();
   checkThrowPoses();
+  checkOverhandAndDropkick();
   checkAimPowerModes();
   checkAimPosture();
   checkWindupSpin();

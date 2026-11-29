@@ -24,7 +24,16 @@ for (const id of ['trunks', 'onepiece', 'boardshorts', 'boardshorts_asym']) {
   if (!manifest.garments[id]) fail(`missing garment ${id}`);
 }
 if (!manifest.clips.Swim || !manifest.clips.Tread || !manifest.clips.Float) fail('kit clips');
-if ((manifest as { version?: string }).version !== '1.2.0') fail('kit version');
+if (!manifest.clips.ThrowOverhand || !manifest.clips.KickDrop) fail('kit action clips');
+if ((manifest as { version?: string }).version !== '1.3.1') fail('kit version');
+const eventsOf = (name: string) =>
+  (manifest.clips[name] as { events?: { name: string; time: number }[] }).events ?? [];
+const throwRelease = eventsOf('ThrowOverhand').find((event) => event.name === 'release');
+const kickDrop = eventsOf('KickDrop').find((event) => event.name === 'drop');
+const kickContact = eventsOf('KickDrop').find((event) => event.name === 'contact');
+if (!throwRelease || Math.abs(throwRelease.time - 0.56667) > 0.001) fail('ThrowOverhand release event');
+if (!kickDrop || Math.abs(kickDrop.time - 0.3) > 0.001) fail('KickDrop drop event');
+if (!kickContact || Math.abs(kickContact.time - 0.66667) > 0.001) fail('KickDrop contact event');
 
 const clipJson = (file: string) =>
   JSON.parse(readFileSync(`public/cf/kits/blitzball/${file}`, 'utf8')) as {
@@ -71,7 +80,13 @@ const loaded = await runtime.loadKit(manifest, {
   baseUrl: new URL('../public/cf/kits/blitzball/', import.meta.url).href,
 });
 if (!loaded.garments.includes('blitzball/boardshorts')) fail(`garments ${loaded.garments.join(',')}`);
-if (!loaded.clips.includes('Swim') || !loaded.clips.includes('Tread') || !loaded.clips.includes('Float')) {
+if (
+  !loaded.clips.includes('Swim') ||
+  !loaded.clips.includes('Tread') ||
+  !loaded.clips.includes('Float') ||
+  !loaded.clips.includes('ThrowOverhand') ||
+  !loaded.clips.includes('KickDrop')
+) {
   fail(`clips ${loaded.clips.join(',')}`);
 }
 
