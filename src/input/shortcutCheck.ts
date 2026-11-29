@@ -17,6 +17,7 @@ if (!browserKeyBlocked('KeyF', true) || !browserKeyBlocked('KeyP', true) || !bro
   fail('Ctrl shortcuts should be swallowed');
 }
 if (browserKeyBlocked('KeyW', false)) fail('W alone is swim, not a browser shortcut');
+if (browserKeyBlocked('KeyR', false) || browserKeyBlocked('KeyF', false)) fail('R and F must reach the game');
 if (browserKeyBlocked('KeyQ', false)) fail('Q is the dive alias and must still reach the game');
 const first = classifyGrabClick(1000, -1, 250);
 if (!first.grab || first.dive) fail('the first click must grab immediately and must not dive');

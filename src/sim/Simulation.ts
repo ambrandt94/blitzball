@@ -277,7 +277,7 @@ export class Simulation {
   strafing = false;
   /** Seconds of extra reach left after a claim press. */
   private claimLatch = 0;
-  /** Right-click goalie guard is held. W/S are world up and down. */
+  /** Right-click goalie guard is held. Movement stays on WASD; R and F rise and sink. */
   guarding = false;
   /**
    * Set only while a camera log is open. Null the rest of the time so a
@@ -1202,21 +1202,15 @@ export class Simulation {
     if (isHuman) {
       this.updateGuard(intent);
       const basis = this.cameraBasis();
-      // Free swim follows the camera, including pitch. Space rises and Ctrl sinks.
-      // Right-click is the goalie guard: W/S become world up and down, A/D stay sideways.
-      if (intent.strafe) {
-        wish
-          .copy(basis.right)
-          .multiplyScalar(moveLocal.x)
-          .addScaledVector(basis.worldUp, moveLocal.z + intent.up * this.riseScale());
-      } else {
-        const swim = this.swimForward(basis, moveLocal.z);
-        wish
-          .copy(basis.right)
-          .multiplyScalar(moveLocal.x)
-          .addScaledVector(swim, moveLocal.z)
-          .addScaledVector(basis.worldUp, intent.up * this.riseScale());
-      }
+      // W/S are always along the camera, A/D always sideways. R and F, and
+      // Space and Ctrl, rise and sink in world space. The goalie guard does
+      // not change that.
+      const swim = this.swimForward(basis, moveLocal.z);
+      wish
+        .copy(basis.right)
+        .multiplyScalar(moveLocal.x)
+        .addScaledVector(swim, moveLocal.z)
+        .addScaledVector(basis.worldUp, intent.up * this.riseScale());
       aimDir.copy(basis.forward);
       if (this.poseBracing(player.id)) wish.multiplyScalar(0);
     } else {
@@ -1584,7 +1578,7 @@ export class Simulation {
     );
   }
 
-  /** Space and Ctrl stay world up and down. The weight is how hard they win against WASD. */
+  /** How hard R/F and Space/Ctrl rise and sink against WASD. */
   private riseScale(): number {
     const scale = this.tunables.riseWeight;
     return Number.isFinite(scale) ? Math.max(0, scale) : 1;

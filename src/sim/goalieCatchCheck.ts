@@ -79,10 +79,27 @@ export function runGoalieCatchChecks(): void {
   guard.strafe = true;
   guard.move.set(0, 0, 1);
   for (let i = 0; i < 20; i++) sim.step(1 / 60, guard);
-  if (human.velocity.y < 1) fail(`W while guarding did not rise (${human.velocity.y.toFixed(2)})`);
-  if (Math.abs(human.velocity.z) > human.velocity.y * 0.35) {
-    fail(`W while guarding still swam forward (${human.velocity.z.toFixed(2)})`);
+  if (human.velocity.z < 1) fail(`W while guarding did not swim forward (${human.velocity.z.toFixed(2)})`);
+  if (Math.abs(human.velocity.y) > human.velocity.z * 0.35) {
+    fail(`W while guarding rose instead (${human.velocity.y.toFixed(2)})`);
   }
+  human.velocity.set(0, 0, 0);
+  human.hasBall = true;
+  sim.ball.possession = 'held';
+  sim.ball.ownerId = human.id;
+  const rise = blank();
+  rise.strafe = true;
+  rise.up = 1;
+  for (let i = 0; i < 16; i++) sim.step(1 / 60, rise);
+  if (human.velocity.y < 1) fail(`R while guarding with the ball did not rise (${human.velocity.y.toFixed(2)})`);
+  human.velocity.set(0, 0, 0);
+  const sink = blank();
+  sink.up = -1;
+  for (let i = 0; i < 16; i++) sim.step(1 / 60, sink);
+  if (human.velocity.y > -1) fail(`F did not sink (${human.velocity.y.toFixed(2)})`);
+  human.hasBall = false;
+  sim.ball.possession = 'free';
+  sim.ball.ownerId = null;
   human.velocity.set(0, 0, 0);
   const side = blank();
   side.strafe = true;

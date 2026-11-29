@@ -317,9 +317,9 @@ export class FrontDoor {
     skip.append(box, document.createTextNode(" Don't show this again"));
     page.append(
       heading('Controls'),
-      note('WASD swim. Space up, Ctrl down. Mouse looks. Right mouse aims.'),
+      note('WASD swim. R rises, F sinks. Space and Ctrl do the same. Mouse looks. Right mouse aims, and W still swims forward.'),
       note('Left click grabs. Double-click dives. Hold left click to throw, and move the mouse or right stick to curve. Let go and it straightens.'),
-      note('C kicks. Q dives. F passes. P pauses.'),
+      note('C kicks. Q dives. T passes. L levels. P pauses.'),
       note('B toggles ball cam. D-pad left does it on a controller. It starts off.'),
       skip,
       choice('Play', () => this.start(true)),
