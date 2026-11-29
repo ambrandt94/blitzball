@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { critDampScalar, critDampVec } from '../sim/math';
+import { critDampVec } from '../sim/math';
 
 const _view = new THREE.Vector3();
 const _back = new THREE.Vector3();
@@ -10,8 +10,9 @@ const _basis = new THREE.Matrix4();
 const _desired = new THREE.Quaternion();
 
 /**
- * Chase camera. Position stays on the boom (stiffness). Rotation eases toward
- * the supplied upright basis and never picks a new up of its own.
+ * Chase camera. Position eases along the boom. Orientation is the supplied
+ * upright basis on this frame: mouse yaw and pitch are not lagged, and a
+ * previous roll is not carried forward.
  */
 export class ChaseRig {
   readonly position = new THREE.Vector3();
@@ -20,7 +21,6 @@ export class ChaseRig {
   readonly lookVel = new THREE.Vector3();
   readonly quaternion = new THREE.Quaternion();
   readonly up = new THREE.Vector3(0, 1, 0);
-  private angleVel = 0;
   private ready = false;
 
   snap(position: THREE.Vector3, look: THREE.Vector3, up: THREE.Vector3): void {
@@ -29,7 +29,6 @@ export class ChaseRig {
     this.look.copy(look);
     this.lookVel.set(0, 0, 0);
     this.aimQuaternion(position, look, up, true);
-    this.angleVel = 0;
     this.ready = true;
   }
 
@@ -62,25 +61,24 @@ export class ChaseRig {
     position: THREE.Vector3,
     look: THREE.Vector3,
     worldUp: THREE.Vector3,
-    immediate: boolean,
-    omega = 1,
-    dt = 0,
+    _immediate: boolean,
+    _omega = 1,
+    _dt = 0,
   ): number {
     _view.copy(look).sub(position);
     if (_view.lengthSq() < 1e-10) _view.set(0, 0, -1);
     else _view.normalize();
     _back.copy(_view).negate();
-    // Use the supplied up. Rebuilding it from world up is what rolled the
-    // picture over once the look went steep.
+    // Project the supplied up off the view. Carrying the previous up through
+    // that skim is what left the picture on its side.
     _up.copy(worldUp).addScaledVector(_view, -worldUp.dot(_view));
-    // A look that skims the supplied up flips this projection on the next frame.
-    // Hold the picture up through that skim. A snap still accepts a readable up.
-    const pole = immediate ? 1e-6 : 0.008;
-    if (_up.lengthSq() < pole) {
-      _up.copy(this.up).addScaledVector(_view, -this.up.dot(_view));
-      if (_up.lengthSq() < 1e-8) _up.set(0, 1, 0);
+    if (_up.lengthSq() < 1e-4) {
+      _up.set(0, 1, 0).addScaledVector(_view, -_view.y);
+      if (_up.lengthSq() < 1e-6) _up.set(1, 0, 0).addScaledVector(_view, -_view.x);
+      if (_up.lengthSq() < 1e-6) _up.set(0, 0, 1);
     }
     _up.normalize();
+    if (worldUp.lengthSq() > 1e-8 && _up.dot(worldUp) < 0) _up.negate();
     // Local +Z points back at the camera so Three's -Z looks toward `look`.
     _x.crossVectors(_up, _back);
     if (_x.lengthSq() < 1e-8) return 0;
@@ -91,27 +89,9 @@ export class ChaseRig {
     if (_desired.dot(this.quaternion) < 0) {
       _desired.set(-_desired.x, -_desired.y, -_desired.z, -_desired.w);
     }
-    if (immediate || !this.ready) {
-      this.quaternion.copy(_desired);
-      this.up.set(0, 1, 0).applyQuaternion(this.quaternion);
-      return 0;
-    }
-    let theta = this.quaternion.angleTo(_desired);
-    if (theta < 1e-5) {
-      this.angleVel = 0;
-      this.up.set(0, 1, 0).applyQuaternion(this.quaternion);
-      return 0;
-    }
-    // Spring the remaining angle toward 0. Cap the step so a pole glitch cannot roll the picture over.
-    const sprung = critDampScalar(theta, -this.angleVel, omega, dt);
-    const remain = Math.max(0, sprung.x);
-    let applied = theta - remain;
-    // About 10° per frame, so a half-turn takes roughly 0.3–0.5 s and never pops.
-    const cap = 10 * (Math.PI / 180);
-    if (applied > cap) applied = cap;
-    this.angleVel = dt > 0 ? applied / dt : 0;
-    this.quaternion.slerp(_desired, applied / theta);
+    const theta = this.quaternion.angleTo(_desired);
+    this.quaternion.copy(_desired);
     this.up.set(0, 1, 0).applyQuaternion(this.quaternion);
-    return applied;
+    return theta;
   }
 }

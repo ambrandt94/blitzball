@@ -951,6 +951,8 @@ export class Simulation {
     if (this.shotBlocked) return;
     if (intent.aimCancel) return;
     if (this.kickSwing.active) return;
+    // The click that grabbed is still down. It must not open a throw.
+    if (this.claimThrowLatch) return;
     const human = this.getHuman();
     if (!human.hasBall) return;
     const kick = intent.strafe && intent.kickHeld;
@@ -988,8 +990,9 @@ export class Simulation {
       return;
     }
     // Yaw around world up, pitch clamped so the camera cannot roll over.
-    // Ball cam owns the angles while it is on. A throw keeps the aim cam.
-    if (this.tunables.ballCam && !this.shotAim.active) return;
+    // Ball cam owns the angles while it is on, except while this player is
+    // carrying: the ball sits in the hand and chasing it spins the view.
+    if (this.ballCamEngaged()) return;
     // The aim itself is immediate. ChaseRig is what lags the picture a little.
     this.easeLook = false;
     this.viewReady = false;
@@ -1055,9 +1058,19 @@ export class Simulation {
     return Math.sign(value) * Math.min(1, (mag - dead) / span);
   }
 
+  /**
+   * The saved ball-cam choice, except while the local player is holding.
+   * Holding pauses the chase. Losing the ball turns the same choice back on.
+   */
+  private ballCamEngaged(): boolean {
+    if (!this.tunables.ballCam || this.shotAim.active) return false;
+    const human = this.getHuman();
+    return !(human.hasBall && this.ball.ownerId === human.id);
+  }
+
   /** Pull yaw and pitch toward the ball. The view eases, it does not snap. */
   private steerBallCam(dt: number): void {
-    if (!this.tunables.ballCam || this.shotAim.active) return;
+    if (!this.ballCamEngaged()) return;
     const human = this.getHuman();
     const to = this.tmp.predictPos.copy(this.ball.position).sub(human.position);
     if (to.lengthSq() < 0.36) return;
@@ -1243,10 +1256,19 @@ export class Simulation {
   }
 
   /**
-   * Face velocity while swimming, including pitch. Nearly still, ease back to aim.
-   * `aimLocked` (right-click strafe) keeps the nose on the camera aim.
+   * The human faces the camera. Yaw and pitch are the only degrees of freedom,
+   * so velocity cannot yaw the nose through the pole and roll the belly.
+   * AI still turns toward its move.
    */
   private steerBody(player: PlayerState, aim: THREE.Vector3, dt: number, aimLocked = false): void {
+    if (player.role === 'human') {
+      void aimLocked;
+      const basis = lookBasis(this.yaw, this.pitch, this.tunables.goalAxisUp);
+      player.facing.copy(basis.forward);
+      player.up.copy(basis.up);
+      player.turnOmega = 0;
+      return;
+    }
     const speed = player.velocity.length();
     const target = this.tmp.aim;
     target.copy(aim);
@@ -1457,7 +1479,9 @@ export class Simulation {
       } else if (this.charge.active && this.charge.kind === 'kick') {
         this.finishThrowHold(human);
       } else if (this.claimThrowLatch) {
-        // The click that just grabbed the ball is still down. It is not a throw.
+        // The click that just grabbed the ball is still down. Drop any aim
+        // that opened on that same hold so release cannot fire it.
+        if (this.shotAim.active || this.charge.active) this.clearShotAim();
       } else if (intent.shootHeld || this.power.capturing()) {
         this.sustainThrow(human, intent, dt);
       } else if (this.charge.active && this.charge.kind === 'shoot') {
@@ -3414,7 +3438,7 @@ export class Simulation {
       .clone()
       .addScaledVector(basis.forward, ahead)
       .addScaledVector(basis.worldUp, 0.4 * level * (1 - shoulder01 * 0.65) * (1 - catch01 * 0.75));
-    if (!zoom && this.tunables.ballCam && !this.shotAim.active) {
+    if (!zoom && this.ballCamEngaged()) {
       target.lerp(this.ball.position, 0.9);
     } else if (!zoom && this.tunables.lookAhead === 'move' && human.velocity.lengthSq() > 4) {
       target.addScaledVector(human.velocity.clone().normalize(), follow * 0.35);
