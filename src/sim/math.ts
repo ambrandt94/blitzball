@@ -48,6 +48,7 @@ const _qFrom = new THREE.Quaternion();
 const _chase = new THREE.Vector3();
 const _fromF = new THREE.Vector3();
 const _toF = new THREE.Vector3();
+const _pitchFlat = new THREE.Vector3();
 
 /**
  * Shortest-arc step of a direction.
@@ -174,7 +175,9 @@ export function screenUp(
   }
   fwd.normalize();
   out.copy(worldUp).addScaledVector(fwd, -worldUp.dot(fwd));
-  if (out.lengthSq() < 0.04) {
+  // cos²(85°) is about 0.0076, so a look at the pitch cap still has a
+  // stable horizon. Only the last few degrees of the pole keep the fallback.
+  if (out.lengthSq() < 0.004) {
     out.copy(fallback).addScaledVector(fwd, -fallback.dot(fwd));
     if (out.lengthSq() < 1e-8) out.set(0, 1, 0).addScaledVector(fwd, -fwd.y);
     if (out.lengthSq() < 1e-8) out.set(1, 0, 0);
@@ -311,6 +314,88 @@ export function transportUp(up: THREE.Vector3, fromForward: THREE.Vector3, toFor
 
 /** Camera pitch stops here so the horizon cannot roll through vertical. */
 export const LOOK_PITCH_LIMIT = (85 * Math.PI) / 180;
+
+/**
+ * Body pitch stops short of the camera cap. One swim step is about 11°,
+ * and a nose that is allowed onto the pole comes out the other side upside
+ * down. 80° leaves that step on the upright side of vertical.
+ */
+export const BODY_PITCH_LIMIT = (80 * Math.PI) / 180;
+
+/**
+ * Keep `forward` inside ±maxPitch of the horizon, on the heading it already
+ * has. A straight-up target has no heading of its own; `headingHint` (the
+ * nose we have now) stops that case from picking an arbitrary axis and
+ * yawing 180°.
+ */
+export function clampForwardPitch(
+  forward: THREE.Vector3,
+  worldUp: THREE.Vector3,
+  maxPitch = BODY_PITCH_LIMIT,
+  headingHint?: THREE.Vector3,
+): void {
+  if (forward.lengthSq() < 1e-8) return;
+  forward.normalize();
+  const along = THREE.MathUtils.clamp(forward.dot(worldUp), -1, 1);
+  if (Math.abs(along) <= Math.sin(maxPitch) + 1e-4) return;
+  const sign = along >= 0 ? 1 : -1;
+  _pitchFlat.copy(forward).addScaledVector(worldUp, -along);
+  if (_pitchFlat.lengthSq() < 1e-5 && headingHint && headingHint !== forward) {
+    _pitchFlat.copy(headingHint).addScaledVector(worldUp, -headingHint.dot(worldUp));
+  }
+  if (_pitchFlat.lengthSq() < 1e-5) {
+    _pitchFlat.set(1, 0, 0);
+    if (Math.abs(worldUp.dot(_pitchFlat)) > 0.9) _pitchFlat.set(0, 0, 1);
+    _pitchFlat.addScaledVector(worldUp, -_pitchFlat.dot(worldUp));
+  }
+  if (_pitchFlat.lengthSq() < 1e-8) return;
+  _pitchFlat.normalize();
+  forward
+    .copy(_pitchFlat)
+    .multiplyScalar(Math.cos(maxPitch))
+    .addScaledVector(worldUp, sign * Math.sin(maxPitch));
+}
+
+/**
+ * Belly toward world up, nose off the pole. An inversion eases back in
+ * about half a second. The per-frame step stays inside the camera cap.
+ */
+export function uprightBody(
+  facing: THREE.Vector3,
+  up: THREE.Vector3,
+  worldUp: THREE.Vector3,
+  dt: number,
+): void {
+  clampForwardPitch(facing, worldUp, BODY_PITCH_LIMIT, facing);
+  const fwd = _chase.copy(facing);
+  if (fwd.lengthSq() < 1e-8) return;
+  fwd.normalize();
+  up.addScaledVector(fwd, -up.dot(fwd));
+  if (up.lengthSq() < 1e-8) {
+    up.copy(worldUp).addScaledVector(fwd, -worldUp.dot(fwd));
+    if (up.lengthSq() < 1e-8) up.set(1, 0, 0).addScaledVector(fwd, -fwd.x);
+  }
+  if (up.lengthSq() < 1e-8) return;
+  up.normalize();
+  // World up rejected from the nose. Near the pole that hint flips, so a
+  // nose on the pole keeps the twist it already has.
+  _hint.copy(worldUp).addScaledVector(fwd, -worldUp.dot(fwd));
+  if (_hint.lengthSq() < 1e-4) return;
+  _hint.normalize();
+  const align = THREE.MathUtils.clamp(up.dot(_hint), -1, 1);
+  const theta = Math.acos(align);
+  if (theta < 1e-4) {
+    up.copy(_hint);
+    return;
+  }
+  // Roll about the nose. rotateBy's antipodal branch leaves this plane, and
+  // the reprojection then puts an inverted belly straight back.
+  const lambda = align < 0.35 ? 8 : 5;
+  const step = Math.min(theta, lambda * Math.max(0, dt));
+  _axis.crossVectors(up, _hint);
+  const sign = fwd.dot(_axis) < 0 ? -1 : 1;
+  up.applyAxisAngle(fwd, sign * step).normalize();
+}
 
 export function clampLookPitch(pitch: number): number {
   return THREE.MathUtils.clamp(pitch, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT);

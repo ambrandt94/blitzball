@@ -30,6 +30,7 @@ import { GoalieAI, goalieSkill01, goalieSwimSpeed } from '../ai/GoalieAI';
 import { TeammateAI } from '../ai/TeammateAI';
 import {
   authoritativeUp,
+  clampForwardPitch,
   clampMagnitude,
   damp,
   goalCenter,
@@ -39,7 +40,9 @@ import {
   pullInsideSphere,
   chaseBoom,
   clampLookPitch,
+  screenUp,
   transportUp,
+  uprightBody,
 } from './math';
 import { fumbleChance, inCatchCone, segmentHitsCone } from './catch';
 import {
@@ -1080,13 +1083,14 @@ export class Simulation {
     this.appliedYaw = this.yaw;
     this.appliedPitch = this.pitch;
     const swivel = Math.max(1, this.tunables.camSwivel);
-    const prev = this.tmp.prevFacing.copy(this.viewForward);
     rotateToward(this.viewForward, desired.forward, swivel, dt);
-    transportUp(this.viewUp, prev, this.viewForward);
-    rotateToward(this.viewUp, desired.up, swivel, dt);
-    this.viewUp.addScaledVector(this.viewForward, -this.viewUp.dot(this.viewForward));
-    if (this.viewUp.lengthSq() < 1e-8) this.viewUp.copy(desired.up);
-    else this.viewUp.normalize();
+    // World up, rebuilt for this forward. Parallel-transporting the old up
+    // is what rolled the picture after a pitched turn.
+    if (!screenUp(this.viewForward, desired.worldUp, desired.up, this.viewUp)) {
+      this.viewUp.addScaledVector(this.viewForward, -this.viewUp.dot(this.viewForward));
+      if (this.viewUp.lengthSq() < 1e-8) this.viewUp.copy(desired.up);
+      else this.viewUp.normalize();
+    }
   }
 
   /** Mouse-wheel aim range. Call once per rendered frame, not per physics step. */
@@ -1120,11 +1124,16 @@ export class Simulation {
     const external = this.appliedYaw !== this.yaw || this.appliedPitch !== this.pitch;
     if (!this.viewReady || (!this.easeLook && external)) this.easeView(0);
     const forward = this.viewForward.clone();
-    const up = this.viewUp.clone();
+    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
+    const up = new THREE.Vector3();
+    // Steering and the chase both use this up. It comes from world up, so a
+    // rolled swimmer cannot turn the stick backwards or flip the picture.
+    screenUp(forward, worldUp, this.viewUp, up);
+    this.viewUp.copy(up);
     const right = new THREE.Vector3().crossVectors(forward, up);
     if (right.lengthSq() < 1e-8) right.set(1, 0, 0);
     else right.normalize();
-    return { forward, right, up, worldUp: authoritativeUp(this.tunables.goalAxisUp) };
+    return { forward, right, up, worldUp };
   }
 
   private movePlayer(
@@ -1245,6 +1254,10 @@ export class Simulation {
       if (target.lengthSq() < 1e-8) target.copy(swim);
       else target.normalize();
     }
+    // Never steer the nose through vertical. The heading stays the one the
+    // body already has when the wish itself is straight up or down.
+    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
+    clampForwardPitch(target, worldUp, undefined, player.facing);
 
     let speedCap = Math.max(0.2, this.tunables.bodyTurnRate);
     if (player.hasBall) speedCap *= PLAYER.carrierTurnMult;
@@ -1260,6 +1273,7 @@ export class Simulation {
     player.turnOmega = dt > 0 ? step / dt : 0;
     rotateBy(player.facing, target, step);
     transportUp(player.up, this.tmp.prevFacing, player.facing);
+    uprightBody(player.facing, player.up, worldUp, dt);
   }
 
   private playPose(player: PlayerState, pose: ActionPose, seconds: number): void {
@@ -1297,6 +1311,7 @@ export class Simulation {
     const intoGoal = -this.goalieInward(player.team).z;
     if (this.ball.velocity.z * intoGoal < 3 && !this.ball.arc) return;
     rotateToward(player.facing, to.normalize(), 5.5, dt);
+    uprightBody(player.facing, player.up, authoritativeUp(this.tunables.goalAxisUp), dt);
   }
 
   /** Pass to a field teammate, or clear up the pool when nobody is there. */
@@ -1880,8 +1895,13 @@ export class Simulation {
   private beginShotAim(): void {
     const human = this.getHuman();
     const basis = this.cameraBasis();
+    const prevFacing = this.tmp.prevFacing.copy(human.facing);
     human.facing.copy(basis.forward);
-    human.up.copy(basis.up);
+    const worldUp = authoritativeUp(this.tunables.goalAxisUp);
+    clampForwardPitch(human.facing, worldUp, undefined, prevFacing);
+    const belly = this.tmp.camUp.copy(worldUp).addScaledVector(human.facing, -worldUp.dot(human.facing));
+    if (belly.lengthSq() < 1e-6) human.up.copy(worldUp);
+    else human.up.copy(belly).normalize();
     this.stickBallToHand(human);
     this.lockedAim.copy(basis.forward);
     if (this.lockedAim.lengthSq() < 1e-8) this.lockedAim.set(0, 0, 1);
@@ -3271,6 +3291,30 @@ export class Simulation {
 
   cameraZoomOut(intent: InputIntent): boolean {
     return this.isZoomOut(intent);
+  }
+
+  /**
+   * Pitch, roll, and camera upright for the debug HUD. Roll is 0 upright
+   * and ±180 inverted. Camera up is world up projected off the view.
+   */
+  debugOrientation(): string {
+    const human = this.getHuman();
+    const world = authoritativeUp(this.tunables.goalAxisUp);
+    const pitch = Math.asin(THREE.MathUtils.clamp(human.facing.dot(world), -1, 1));
+    const upright = this.tmp.camUp.copy(world).addScaledVector(human.facing, -world.dot(human.facing));
+    let roll = 0;
+    if (upright.lengthSq() > 1e-6) {
+      upright.normalize();
+      const right = this.tmp.side.crossVectors(human.facing, upright);
+      if (right.lengthSq() > 1e-8) {
+        roll = Math.atan2(human.up.dot(right), human.up.dot(upright));
+      }
+    }
+    const basis = this.cameraBasis();
+    const cam = basis.up.dot(world);
+    const shell = ARENA_RADIUS - human.position.length();
+    const deg = (rad: number) => (rad * 180) / Math.PI;
+    return `pitch ${deg(pitch).toFixed(0)}°  roll ${deg(roll).toFixed(0)}°  cam ${cam.toFixed(2)}  shell ${shell.toFixed(2)}`;
   }
 
   getCameraPose(intent: InputIntent): {

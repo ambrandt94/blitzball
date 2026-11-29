@@ -73,7 +73,11 @@ export class ChaseRig {
     // Use the supplied up. Rebuilding it from world up is what rolled the
     // picture over once the look went steep.
     _up.copy(worldUp).addScaledVector(_view, -worldUp.dot(_view));
-    if (_up.lengthSq() < 1e-6) {
+    // A look that skims the supplied up makes this projection tiny, then the
+    // next frame flips it 180°. Hold the picture up through that skim.
+    // A snap still takes any readable up, so an inverted camera can re-level.
+    const pole = immediate ? 1e-6 : 0.008;
+    if (_up.lengthSq() < pole) {
       _up.copy(this.up).addScaledVector(_view, -this.up.dot(_view));
       if (_up.lengthSq() < 1e-8) _up.set(0, 1, 0);
     }
