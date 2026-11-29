@@ -103,6 +103,11 @@ export class SceneView {
   private ballPivot!: THREE.Group;
   private ballHalo!: THREE.Mesh;
   private ballRing!: THREE.Mesh;
+  private catchMark!: THREE.Mesh;
+  private catchMarkMat!: THREE.MeshBasicMaterial;
+  private catchGizmo!: THREE.Mesh;
+  private catchGizmoMat!: THREE.MeshBasicMaterial;
+  private seenCatchPop = 0;
   private ballTrail!: THREE.Line;
   private trailPositions: Float32Array;
   private chargeGhost!: THREE.Group;
@@ -211,6 +216,8 @@ export class SceneView {
     const shot = new URLSearchParams(location.search).get('shot');
     if (shot === 'wide' || shot === 'inside' || shot === 'ball' || shot === 'windup' || shot === 'bank' || shot === 'play') {
       this.shot = shot;
+    }
+    if (this.shot || shot?.startsWith('catch-')) {
       const boot = document.getElementById('boot');
       if (boot) boot.hidden = true;
     }
@@ -528,6 +535,7 @@ export class SceneView {
     this.ballRing.rotation.x = Math.PI / 2;
     this.ballRing.visible = false;
     this.scene.add(this.ballRing);
+    this.buildCatchMarks();
 
     const trailGeo = new THREE.BufferGeometry();
     trailGeo.setAttribute('position', new THREE.BufferAttribute(this.trailPositions, 3));
@@ -537,6 +545,45 @@ export class SceneView {
       new THREE.LineBasicMaterial({ color: 0xffe066, transparent: true, opacity: 0.95 }),
     );
     this.scene.add(this.ballTrail);
+  }
+
+  /** A small aim pip while guarding, and a bubble ring when a catch lands. */
+  private buildCatchMarks(): void {
+    this.catchMarkMat = new THREE.MeshBasicMaterial({
+      color: 0xb7fff2,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.catchMark = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), this.catchMarkMat);
+    this.catchMark.renderOrder = 24;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.22, 0.3, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xd8fff6,
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+        depthTest: false,
+        side: THREE.DoubleSide,
+      }),
+    );
+    this.catchMark.add(ring);
+    this.catchMark.scale.setScalar(1.7);
+    this.catchMark.visible = false;
+    this.scene.add(this.catchMark);
+    this.catchGizmoMat = new THREE.MeshBasicMaterial({
+      color: 0xd7fbff,
+      transparent: true,
+      opacity: 0.7,
+      depthWrite: false,
+      depthTest: false,
+    });
+    this.catchGizmo = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.045, 8, 20), this.catchGizmoMat);
+    this.catchGizmo.renderOrder = 25;
+    this.catchGizmo.visible = false;
+    this.scene.add(this.catchGizmo);
 
     this.pip = new THREE.Sprite(
       new THREE.SpriteMaterial({
@@ -549,6 +596,55 @@ export class SceneView {
     this.pip.scale.set(1.4, 1.4, 1.4);
     this.pip.visible = false;
     this.scene.add(this.pip);
+  }
+
+  /** Guard aim pip, and a short bubble ring when a catch connects. */
+  private syncCatchMarks(sim: Simulation): void {
+    const human = sim.getHuman();
+    if (sim.guarding) {
+      const right = this.camScratch.offset.crossVectors(human.facing, human.up);
+      if (right.lengthSq() > 1e-8) right.normalize();
+      else right.set(1, 0, 0);
+      this.catchMark.position
+        .copy(human.position)
+        .addScaledVector(right, sim.catchAimX * 0.9)
+        .addScaledVector(human.up, sim.catchAimY * 0.9 + 0.2)
+        .addScaledVector(human.facing, 0.95);
+    this.catchMark.lookAt(this.camera.position);
+      this.catchMark.visible = true;
+      const reach = Math.hypot(sim.catchAimX, sim.catchAimY);
+      this.catchMarkMat.opacity = 0.75 + Math.min(0.2, reach * 0.25);
+    } else {
+      this.catchMark.visible = false;
+    }
+    if (sim.catchPop > this.seenCatchPop + 0.05) {
+      const origin = sim.ball.position;
+      for (let i = 0; i < 10; i++) {
+        const ang = (i / 10) * Math.PI * 2;
+        this.trails.emit({
+          origin,
+          direction: new THREE.Vector3(Math.cos(ang), 0.35, Math.sin(ang)),
+          kick: 1.4,
+          life: 0.55,
+          size: 0.16,
+          rise: 0.8,
+          spread: 0.18,
+        });
+      }
+    }
+    this.seenCatchPop = sim.catchPop;
+    if (sim.catchPop > 0) {
+      const span = Math.max(0.05, sim.tunables.catchGizmoTime);
+      const k = THREE.MathUtils.clamp(sim.catchPop / span, 0, 1);
+      const at = sim.ball.possession === 'held' ? sim.ball.position : sim.catchPopAt;
+      this.catchGizmo.position.copy(at);
+      this.catchGizmo.lookAt(this.camera.position);
+      this.catchGizmo.scale.setScalar(0.55 + (1 - k) * 1.7);
+      this.catchGizmoMat.opacity = 0.15 + k * 0.7;
+      this.catchGizmo.visible = true;
+    } else {
+      this.catchGizmo.visible = false;
+    }
   }
 
   private buildGhosts(): void {
@@ -961,6 +1057,7 @@ export class SceneView {
     this.ballHalo.position.copy(sim.ball.position);
     this.ballRing.position.copy(sim.ball.position);
     this.ballRing.lookAt(this.camera.position);
+    this.syncCatchMarks(sim);
 
     const haloMat = this.ballHalo.material as THREE.MeshBasicMaterial;
     const ringMat = this.ballRing.material as THREE.MeshBasicMaterial;

@@ -21,6 +21,21 @@ const SWIM_CLIP_SECONDS = 1.2;
 
 const CATCH_L = new THREE.Vector3(0.42, 0.42, 0.72);
 const CATCH_R = new THREE.Vector3(-0.42, 0.42, 0.72);
+/** Arm targets for a grab swipe. +X is the swimmer's left. */
+const SWIPE_L: Record<PlayerState['catchDir'], THREE.Vector3> = {
+  centre: CATCH_L,
+  high: new THREE.Vector3(0.28, 0.98, 0.32),
+  low: new THREE.Vector3(0.36, -0.22, 0.58),
+  left: new THREE.Vector3(0.92, 0.38, 0.22),
+  right: new THREE.Vector3(0.12, 0.28, 0.48),
+};
+const SWIPE_R: Record<PlayerState['catchDir'], THREE.Vector3> = {
+  centre: CATCH_R,
+  high: new THREE.Vector3(-0.28, 0.98, 0.32),
+  low: new THREE.Vector3(-0.36, -0.22, 0.58),
+  left: new THREE.Vector3(-0.12, 0.28, 0.48),
+  right: new THREE.Vector3(-0.92, 0.38, 0.22),
+};
 /**
  * One-handed cradle. The throw hand stays forward and out to the side so a
  * swim stroke cannot swing the ball through the chest. The other arm keeps
@@ -710,6 +725,19 @@ function fillGoal(player: PlayerState, _sim: Simulation, swimWeight: number, cat
   goal.palm = 0;
   const upright = 1 - swimWeight;
   const pose = player.actionPose;
+
+  if (player.swipe > 0.02) {
+    const k = THREE.MathUtils.clamp(player.swipe, 0, 1);
+    _goalL.copy(SWIPE_L[player.catchDir]);
+    _goalR.copy(SWIPE_R[player.catchDir]);
+    goal.weight = k;
+    goal.driven = true;
+    goal.weightL = k;
+    goal.weightR = k;
+    goal.lean = 0.32 * k * upright;
+    goal.chestYaw = player.catchDir === 'left' ? 0.45 * k : player.catchDir === 'right' ? -0.45 * k : pose === 'burst' ? -0.35 * k : 0;
+    return;
+  }
 
   if (pose === 'burst') {
     const follow = THREE.MathUtils.clamp(player.actionPoseTime / 0.12, 0, 1);

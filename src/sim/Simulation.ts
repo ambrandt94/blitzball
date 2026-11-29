@@ -43,6 +43,7 @@ import {
   clampLookPitch,
   screenUp,
 } from './math';
+import { catchReachDirection, classifyCatchAim } from './catchAim';
 import { fumbleChance, inCatchCone, segmentHitsCone } from './catch';
 import {
   containInNet,
@@ -104,6 +105,8 @@ function makePlayer(
     hitFlash: 0,
     hitBurst: 0,
     catchStance: false,
+    catchDir: 'centre',
+    swipe: 0,
     catchReady: false,
     deflectTime: 0,
     active,
@@ -250,6 +253,16 @@ export class Simulation {
   strafing = false;
   /** Seconds of extra reach left after a claim press. */
   private claimLatch = 0;
+  /** Right-click goalie guard is held. W/S are world up and down. */
+  guarding = false;
+  /** Look left/right and up/down of the heading where the guard started. About -1..1. */
+  catchAimX = 0;
+  catchAimY = 0;
+  /** Seconds left on the bubble around a catch. */
+  catchPop = 0;
+  readonly catchPopAt = new THREE.Vector3();
+  private guardYaw = 0;
+  private wasGuarding = false;
   /**
    * The click that grabbed the ball is still down. It must not also start a throw.
    * Cleared once that button comes up.
@@ -895,6 +908,7 @@ export class Simulation {
       if (p.hitFlash > 0) p.hitFlash = Math.max(0, p.hitFlash - dt * 2.4);
       if (p.burstCooldown > 0) p.burstCooldown = Math.max(0, p.burstCooldown - dt);
       if (p.grabTime > 0) p.grabTime = Math.max(0, p.grabTime - dt);
+      if (p.swipe > 0) p.swipe = Math.max(0, p.swipe - dt / Math.max(0.05, this.tunables.catchSwipeTime));
       if (p.burstTime > 0) {
         p.burstTime = Math.max(0, p.burstTime - dt);
         // The dive's recovery starts once the lunge itself is over.
@@ -921,6 +935,7 @@ export class Simulation {
     if (this.impactPulse > 0) this.impactPulse = Math.max(0, this.impactPulse - dt * 1.8);
     if (this.goalCelebrate > 0) this.goalCelebrate = Math.max(0, this.goalCelebrate - dt);
     if (this.ball.claimLock > 0) this.ball.claimLock -= dt;
+    if (this.catchPop > 0) this.catchPop = Math.max(0, this.catchPop - dt);
     this.refreshSelfCatchLocks();
     if (!intent.claim && this.claimLatch > 0) this.claimLatch = Math.max(0, this.claimLatch - dt);
 
@@ -1183,15 +1198,22 @@ export class Simulation {
     const wish = this.tmp.moveWorld;
     const aimDir = this.tmp.faceTarget;
     if (isHuman) {
+      this.updateGuard(intent);
       const basis = this.cameraBasis();
-      // Strafe and swim follow the control frame. The chase pose is kept on
-      // that same frame, including when the shell shoves the camera, so the
-      // stick matches the picture. Ascend stays world up: Space rises and Ctrl sinks.
-      wish
-        .copy(basis.right)
-        .multiplyScalar(moveLocal.x)
-        .addScaledVector(basis.forward, moveLocal.z)
-        .addScaledVector(basis.worldUp, intent.up);
+      // Free swim follows the camera, including pitch. Space rises and Ctrl sinks.
+      // Right-click is the goalie guard: W/S become world up and down, A/D stay sideways.
+      if (intent.strafe) {
+        wish
+          .copy(basis.right)
+          .multiplyScalar(moveLocal.x)
+          .addScaledVector(basis.worldUp, moveLocal.z + intent.up);
+      } else {
+        wish
+          .copy(basis.right)
+          .multiplyScalar(moveLocal.x)
+          .addScaledVector(basis.forward, moveLocal.z)
+          .addScaledVector(basis.worldUp, intent.up);
+      }
       aimDir.copy(basis.forward);
     } else {
       wish.set(moveLocal.x, intent.up !== 0 ? intent.up : moveLocal.y, moveLocal.z);
@@ -1232,7 +1254,9 @@ export class Simulation {
       maxSpeed = goalieSwimSpeed(goalieSkill01(this.tunables, player.team));
     }
     if (aimingShot) maxSpeed *= PLAYER.throwSwimMult;
-    else if (aimLocked && !bursting) maxSpeed *= this.tunables.strafeSpeedMult;
+    else if (aimLocked && !bursting) {
+      maxSpeed *= this.tunables.strafeSpeedMult * Math.max(0.2, this.tunables.goalieGuardSpeed);
+    }
     if (bursting) maxSpeed = Math.max(4, player.burstSpeedCap > 0 ? player.burstSpeedCap : this.tunables.burstSpeed);
     if (player.staggerTime > 0 && !bursting) {
       maxSpeed *= 0.16;
@@ -1529,8 +1553,46 @@ export class Simulation {
 
   /** Where this player is aiming. Humans aim with the camera, even before the body catches up. */
   private lookForward(player: PlayerState): THREE.Vector3 {
-    if (player.role === 'human') return this.cameraBasis().forward.clone();
-    return player.facing.clone();
+    if (player.role !== 'human') return player.facing.clone();
+    const basis = this.cameraBasis();
+    if (!this.guarding) return basis.forward.clone();
+    return catchReachDirection(
+      basis.forward,
+      basis.right,
+      basis.worldUp,
+      this.catchAimX,
+      this.catchAimY,
+      new THREE.Vector3(),
+    );
+  }
+
+  /** Remember the heading the guard opened on, so later mouse aim reads as left/right and up/down. */
+  private updateGuard(intent: InputIntent): void {
+    const guarding = intent.strafe;
+    if (guarding && !this.wasGuarding) this.guardYaw = this.yaw;
+    this.wasGuarding = guarding;
+    this.guarding = guarding;
+    if (!guarding) {
+      this.catchAimX = 0;
+      this.catchAimY = 0;
+      return;
+    }
+    this.catchAimX = Math.sin(this.yaw - this.guardYaw);
+    this.catchAimY = Math.sin(this.pitch);
+  }
+
+  /** A grab always swings the arms, hit or miss. The guard aim picks the direction. */
+  private beginSwipe(player: PlayerState): void {
+    const dead = THREE.MathUtils.clamp(this.tunables.catchAimDeadzone, 0.05, 0.8);
+    if (player.role === 'human' && this.guarding) {
+      player.catchDir = classifyCatchAim(this.catchAimX, this.catchAimY, dead);
+    } else if (player.role === 'human') {
+      player.catchDir = classifyCatchAim(0, Math.sin(this.pitch), dead);
+    } else {
+      player.catchDir = 'centre';
+    }
+    player.swipe = 1;
+    this.playPose(player, 'claim', Math.max(0.16, this.tunables.catchSwipeTime));
   }
 
   private tryClaim(player: PlayerState): void {
@@ -1543,6 +1605,7 @@ export class Simulation {
     if (player.aiBehavior === 'goalie') return;
     if (this.kickoffLock > 0 || this.match.resetTimer > 0) return;
     player.grabTime = Math.max(player.grabTime, PLAYER.grabWindow);
+    this.beginSwipe(player);
     this.tryGrab(player);
   }
 
@@ -1573,6 +1636,7 @@ export class Simulation {
     player.burstCooldown = Math.max(0.1, this.tunables.diveCooldown);
     player.burstPuff = 1;
     player.grabTime = Math.max(player.grabTime, PLAYER.grabWindow, player.burstTime);
+    this.beginSwipe(player);
     this.playPose(player, 'burst', player.burstTime + 0.16);
     this.tryGrab(player);
   }
@@ -1756,6 +1820,8 @@ export class Simulation {
     this.carryFrom.copy(this.ball.position);
     this.carryBlend = 0;
     this.playPose(player, 'claim', 0.34);
+    this.catchPop = Math.max(0.2, this.tunables.catchGizmoTime);
+    this.catchPopAt.copy(this.ball.position);
     if (player.id === this.humanId && (player.grabTime > 0 || player.burstTime > 0)) this.claimThrowLatch = true;
   }
 
