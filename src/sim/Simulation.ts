@@ -306,8 +306,8 @@ export class Simulation {
   yaw = 0;
   pitch = 0;
   /**
-   * Tab orbit. The offset is around the swimmer's heading, so the angle you
-   * leave stays put as they swim and does not ease back until Tab again.
+   * Tab orbit, held only. The offset is around the swimmer's heading.
+   * Releasing Tab eases it away at once; the angle is not kept.
    */
   orbiting = false;
   orbitYaw = 0;
@@ -1011,16 +1011,16 @@ export class Simulation {
     this.charge.kind = kick ? 'kick' : 'shoot';
   }
 
-  /** Tab. The first press orbits; the second eases back onto the chase view. */
-  noteOrbitToggle(pressed: boolean): void {
-    if (!pressed) return;
-    if (this.orbiting) {
-      this.orbiting = false;
-      this.orbitReturning = true;
+  /** Tab held orbits. Releasing it eases back to ball cam or the chase view. */
+  noteOrbitHold(held: boolean): void {
+    if (held) {
+      this.orbiting = true;
+      this.orbitReturning = false;
       return;
     }
-    this.orbiting = true;
-    this.orbitReturning = false;
+    if (!this.orbiting) return;
+    this.orbiting = false;
+    this.orbitReturning = Math.abs(this.orbitYaw) > 1e-4 || Math.abs(this.orbitPitch) > 1e-4;
   }
 
   /** What the camera log should record. Return stays set until the ease finishes. */
@@ -1054,24 +1054,20 @@ export class Simulation {
       }
       return;
     }
-    // Yaw around world up, pitch clamped so the camera cannot roll over.
+    // The aim itself is immediate. ChaseRig is what lags the boom, not the aim.
     // Ball cam owns the angles while it is on, except while this player is
     // carrying: the ball sits in the hand and chasing it spins the view.
-    if (this.ballCamEngaged()) return;
-    // The aim itself is immediate. ChaseRig is what lags the boom, not the aim.
+    // A held Tab is free look, so it runs before that handoff.
     const stickX = intent.aimStick?.x ?? 0;
     const stickY = intent.aimStick?.y ?? 0;
     const lookX = (intent.lookDelta.x + stickX * INPUT.gamepadLookSens * dt) * sx;
     const lookY = (intent.lookDelta.y + stickY * INPUT.gamepadLookSens * dt) * sy;
-    if (this.orbitReturning && (Math.abs(lookX) > 1e-6 || Math.abs(lookY) > 1e-6)) {
-      this.orbitReturning = false;
-      this.orbiting = true;
-    }
-    if (this.orbitReturning) this.easeOrbit(dt);
     if (this.orbiting) {
       this.orbitLook(lookX, lookY);
       return;
     }
+    if (this.orbitReturning) this.easeOrbit(dt);
+    if (this.ballCamEngaged()) return;
     this.yaw += lookX;
     const rawPitch = this.pitch - lookY;
     const clampedPitch = clampLookPitch(rawPitch);
@@ -1091,7 +1087,7 @@ export class Simulation {
     this.orbitPitch = clamped;
   }
 
-  /** Shortest way back to the chase view. Offsets ease to zero, so the pole is not a flip. */
+  /** Shortest way back onto the chase or ball-cam view. The pole is not a flip. */
   private easeOrbit(dt: number): void {
     const rate = Math.max(0.2, this.tunables.orbitReturn);
     const follow = 1 - Math.exp(-rate * Math.max(0, dt));
@@ -1182,7 +1178,7 @@ export class Simulation {
   }
 
   private ballCamEngaged(): boolean {
-    if (this.orbiting || this.orbitReturning) return false;
+    if (this.orbiting) return false;
     if (!this.tunables.ballCam || this.shotAim.active) return false;
     const human = this.getHuman();
     return !(human.hasBall && this.ball.ownerId === human.id);

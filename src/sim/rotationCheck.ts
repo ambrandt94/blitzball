@@ -2878,8 +2878,8 @@ function checkOrbitCamera(): void {
   if (Math.abs(sim.yaw - (heading + 0.35)) > 1e-4) fail('chase look did not turn the heading');
   sim.yaw = heading;
   sim.pitch = pitch;
-  sim.noteOrbitToggle(true);
-  if (sim.cameraMode() !== 'orbit') fail('Tab did not enter orbit');
+  sim.noteOrbitHold(true);
+  if (sim.cameraMode() !== 'orbit') fail('holding Tab did not orbit');
   look.lookDelta = { x: 0.6, y: -0.2 };
   sim.applyFrameLook(look, 1 / 60);
   if (Math.abs(sim.yaw - heading) > 1e-6 || Math.abs(sim.pitch - pitch) > 1e-6) fail('orbit turned the swimmer');
@@ -2900,19 +2900,44 @@ function checkOrbitCamera(): void {
   sim.noteLookEdit();
   look.lookDelta = { x: 0.4, y: -3 };
   sim.applyFrameLook(look, 1 / 60);
-  const capped = lookBasis(sim.yaw + sim.orbitYaw, Math.min(LOOK_PITCH_LIMIT, sim.pitch + sim.orbitPitch), false);
-  if (capped.forward.y < Math.sin(LOOK_PITCH_LIMIT) - 0.02) fail('orbit pitch left the cap');
   if (sim.pitch + sim.orbitPitch > LOOK_PITCH_LIMIT + 1e-4) fail('orbit pitch passed the pole cap');
   if (Math.abs(sim.pitch - LOOK_PITCH_LIMIT) > 1e-4) fail('the swim pitch moved at the cap');
 
-  const held = sim.orbitYaw;
-  sim.noteOrbitToggle(true);
-  if (sim.cameraMode() !== 'return') fail('the second Tab did not start the return');
+  sim.noteOrbitHold(false);
+  if (sim.cameraMode() !== 'return') fail('releasing Tab did not start the return');
   sim.tunables.orbitReturn = 8;
   for (let i = 0; i < 90; i++) sim.applyFrameLook(blankIntent(), 1 / 60);
-  if (sim.cameraMode() !== 'chase') fail('the orbit did not ease back');
-  if (Math.abs(sim.orbitYaw) > 1e-6 || Math.abs(sim.orbitPitch) > 1e-6) fail('the offset was left behind');
-  if (Math.sign(held) !== 0 && Math.abs(sim.yaw - heading) > 1e-4) fail('the return changed the heading');
+  if (sim.cameraMode() !== 'chase') fail('the orbit did not ease back to the chase view');
+  if (Math.abs(sim.orbitYaw) > 1e-6 || Math.abs(sim.orbitPitch) > 1e-6) fail('the offset was kept');
+  if (Math.abs(sim.yaw - heading) > 1e-4) fail('the return changed the heading');
+
+  sim.tunables.ballCam = true;
+  sim.ball.possession = 'free';
+  sim.ball.ownerId = null;
+  sim.ball.velocity.set(0, 0, 0);
+  for (const player of sim.players) {
+    if (player.id !== human.id) player.active = false;
+  }
+  human.position.set(0, 0, 0);
+  human.hasBall = false;
+  sim.ball.position.set(0, 0, 24);
+  sim.yaw = 1.4;
+  sim.pitch = 0;
+  sim.noteLookEdit();
+  sim.noteOrbitHold(true);
+  look.lookDelta = { x: 0.8, y: 0 };
+  sim.applyFrameLook(look, 1 / 60);
+  if (Math.abs(sim.yaw - 1.4) > 1e-4) fail('ball cam turned the swimmer while Tab was held');
+  const parked = sim.yaw;
+  sim.noteOrbitHold(false);
+  if (sim.cameraMode() !== 'return') fail('release did not ease back toward ball cam');
+  for (let i = 0; i < 40; i++) {
+    sim.applyFrameLook(blankIntent(), 1 / 60);
+    sim.step(1 / 60, blankIntent());
+  }
+  if (sim.cameraMode() !== 'chase') fail('the ball-cam return did not finish');
+  if (!sim.ballCamLive()) fail('ball cam did not resume after the orbit');
+  if (sim.yaw >= parked - 0.15) fail(`the view did not ease toward the ball (${sim.yaw.toFixed(2)})`);
 }
 
 function checkPalmSocket(): void {

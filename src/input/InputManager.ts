@@ -520,7 +520,7 @@ export class InputManager {
       // Wheel-up (negative deltaY) lengthens the aim. ~3 units per notch.
       aimRangeDelta: -this.wheel * 0.03,
       callForPass: this.anyJust(KEYS.callForPass),
-      orbitToggle: this.anyJust(KEYS.orbit),
+      orbitHeld: this.anyDown(KEYS.orbit),
     };
     this.camLogEdges = {
       toggle: this.anyJust(KEYS.camLog),

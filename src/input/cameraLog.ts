@@ -35,7 +35,7 @@ export interface CamFrame {
   limitClimb: boolean;
   /** 1 for R or Space, -1 for F or Ctrl. Both cancel to 0. */
   rise: number;
-  /** Chase, the Tab orbit, or the ease back onto the chase view. */
+  /** Chase, the held Tab orbit, or the ease back to chase or ball cam. */
   camMode: 'chase' | 'orbit' | 'return';
   action: string;
   throwPhase: number;

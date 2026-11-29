@@ -548,6 +548,6 @@ export interface InputIntent {
   /** B. Toggle the ball camera. */
   ballCamToggle: boolean;
   toggleDev: boolean;
-  /** Tab. Enter or leave the orbit camera. */
-  orbitToggle?: boolean;
+  /** Tab held. Free look around the swimmer until it is released. */
+  orbitHeld?: boolean;
 }
