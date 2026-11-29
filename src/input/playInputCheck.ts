@@ -93,6 +93,7 @@ interface Harness {
   mouse(x: number, y: number): void;
   key(code: string, down: boolean): void;
   button(down: boolean): void;
+  right(down: boolean): void;
   restore(): void;
 }
 
@@ -146,6 +147,10 @@ function mount(): Harness {
     button(down) {
       const target = down ? canvas : win;
       fire(target, down ? 'mousedown' : 'mouseup', { button: 0, target: canvas, currentTarget: target, ctrlKey: false });
+    },
+    right(down) {
+      const target = down ? canvas : win;
+      fire(target, down ? 'mousedown' : 'mouseup', { button: 2, target: canvas, currentTarget: target, ctrlKey: false });
     },
     restore() {
       input.dispose();
@@ -275,6 +280,16 @@ function sweepAtCap(sim: Simulation, rig: Harness, mouseY: number, label: string
   for (let i = 0; i < 12; i++) play(sim, rig.input.sample(1 / 60));
   rig.key('Space', false);
   if (human.velocity.y < 1) fail(`${label} Space did not rise`);
+  human.velocity.set(0, 0, 0);
+  rig.key('KeyR', true);
+  for (let i = 0; i < 12; i++) play(sim, rig.input.sample(1 / 60));
+  rig.key('KeyR', false);
+  if (human.velocity.y < 1) fail(`${label} R did not rise while holding the ball`);
+  human.velocity.set(0, 0, 0);
+  rig.key('KeyF', true);
+  for (let i = 0; i < 12; i++) play(sim, rig.input.sample(1 / 60));
+  rig.key('KeyF', false);
+  if (human.velocity.y > -1) fail(`${label} F did not sink while holding the ball`);
 }
 
 export function runPlayInputChecks(): void {
@@ -316,9 +331,29 @@ export function runPlayInputChecks(): void {
     sweepAtCap(pole, rig, -28, 'looking up');
     const nadir = freshSim();
     sweepAtCap(nadir, rig, 28, 'looking down');
+    checkGuardSwim(freshSim(), rig);
   } finally {
     rig.restore();
   }
+}
+
+function checkGuardSwim(sim: Simulation, rig: Harness): void {
+  const human = sim.getHuman();
+  rig.right(true);
+  rig.key('KeyW', true);
+  for (let i = 0; i < 16; i++) play(sim, rig.input.sample(1 / 60));
+  rig.key('KeyW', false);
+  if (human.velocity.z < 1) fail(`W in the guard did not swim forward (${human.velocity.z.toFixed(2)})`);
+  if (Math.abs(human.velocity.y) > human.velocity.z * 0.35) fail('W in the guard rose');
+  human.hasBall = true;
+  sim.ball.possession = 'held';
+  sim.ball.ownerId = human.id;
+  human.velocity.set(0, 0, 0);
+  rig.key('KeyR', true);
+  for (let i = 0; i < 12; i++) play(sim, rig.input.sample(1 / 60));
+  rig.key('KeyR', false);
+  if (human.velocity.y < 1) fail('R did not rise in the guard while holding the ball');
+  rig.right(false);
 }
 
 function checkBallCamHold(): void {

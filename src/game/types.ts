@@ -151,7 +151,7 @@ export interface Tunables {
    * toward straight up or straight down. 1 is fully vertical.
    */
   limitClimb: number;
-  /** How strongly Space and Ctrl rise and sink against WASD. */
+  /** How strongly R/F, and Space/Ctrl, rise and sink against WASD. */
   riseWeight: number;
   /** Extra speed scale while right-click is the goalie guard (W/S are world up/down). */
   goalieGuardSpeed: number;

@@ -730,7 +730,7 @@ export class DevPanel {
       this.range('Sprint mult', 'sprintMult', 1, 2, 0.01);
       this.range('Strafe speed', 'strafeSpeedMult', 0.25, 1, 0.01);
       this.range('Limit climb', 'limitClimb', 0, 1, 0.01);
-      this.range('Rise weight', 'riseWeight', 0.4, 2.5, 0.05);
+      this.range('R/F rise', 'riseWeight', 0.4, 2.5, 0.05);
       this.range('Turn speed', 'bodyTurnRate', 1, 8, 0.1);
       this.range('Turn smoothing', 'turnSmooth', 0.04, 0.55, 0.01);
       this.range('Idle face speed', 'bodyIdleSpeed', 0.4, 12, 0.1);

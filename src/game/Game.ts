@@ -1,5 +1,5 @@
 import { ARENA_RADIUS, FIXED_DT } from './constants';
-import { CameraLog, cameraRoll, quatToEulerYXZ, type Vec3 } from '../input/cameraLog';
+import { CameraLog, cameraRoll, loggedRise, quatToEulerYXZ, type Vec3 } from '../input/cameraLog';
 import { ballInFlight, createScaleEase, gameFrameDt, playbackScale, stepScaleEase, takeFixedSteps } from '../sim/timeScale';
 import { InputManager } from '../input/InputManager';
 import { SceneView } from '../render/SceneView';
@@ -516,7 +516,7 @@ export class Game {
     const dy = pos.y - human.position.y;
     const dz = pos.z - human.position.z;
     const world: Vec3 = this.sim.tunables.goalAxisUp ? [0, 0, 1] : [0, 1, 0];
-    const rise = keys.includes('Space') ? 1 : keys.some((code) => code.startsWith('Control')) ? -1 : 0;
+    const rise = loggedRise(keys);
     return {
       t: round(this.camLog.now()),
       dt: round(dt),

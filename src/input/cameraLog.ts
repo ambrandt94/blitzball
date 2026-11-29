@@ -33,7 +33,7 @@ export interface CamFrame {
   upAfter: Vec3;
   upRebuilt: boolean;
   limitClimb: boolean;
-  /** 1 Space, -1 Ctrl, 0 neither. */
+  /** 1 for R or Space, -1 for F or Ctrl. Both cancel to 0. */
   rise: number;
   action: string;
   throwPhase: number;
@@ -82,6 +82,13 @@ export function cameraRoll(forward: Vec3, up: Vec3, world: Vec3): number {
   const side = up[0] * rx * rinv + up[1] * ry * rinv + up[2] * rz * rinv;
   const lift = up[0] * hx + up[1] * hy + up[2] * hz;
   return Math.atan2(side, lift);
+}
+
+/** 1 when R or Space is held, -1 when F or Ctrl is held. Holding both cancels. */
+export function loggedRise(keys: readonly string[]): number {
+  const rising = keys.includes('KeyR') || keys.includes('Space');
+  const sinking = keys.includes('KeyF') || keys.some((code) => code.startsWith('Control'));
+  return (rising ? 1 : 0) - (sinking ? 1 : 0);
 }
 
 export function camLogFilename(when = new Date()): string {

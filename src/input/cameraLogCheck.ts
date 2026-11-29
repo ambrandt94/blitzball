@@ -3,7 +3,7 @@
  *   npx tsx src/input/cameraLogCheck.ts
  */
 import type { InputIntent } from '../game/types';
-import { CameraLog, CAM_LOG_SECONDS, cameraRoll, camLogFilename, type CamFrame } from './cameraLog';
+import { CameraLog, CAM_LOG_SECONDS, cameraRoll, camLogFilename, loggedRise, type CamFrame } from './cameraLog';
 import { Simulation } from '../sim/Simulation';
 import { defaultTunables } from '../ui/DevPanel';
 import * as THREE from 'three';
@@ -51,6 +51,13 @@ function frame(t: number, yaw = 0, roll = 0): CamFrame {
     boom: 4,
   };
 }
+
+if (loggedRise(['KeyR']) !== 1 || loggedRise(['Space']) !== 1) fail('R and Space should log a rise');
+if (loggedRise(['KeyF']) !== -1 || loggedRise(['ControlLeft']) !== -1 || loggedRise(['ControlRight']) !== -1) {
+  fail('F and Ctrl should log a sink');
+}
+if (loggedRise(['KeyR', 'KeyF']) !== 0 || loggedRise(['Space', 'ControlLeft']) !== 0) fail('rise and sink should cancel');
+if (loggedRise(['KeyW']) !== 0) fail('swim keys are not rise');
 
 const level = cameraRoll([0, 0, 1], [0, 1, 0], [0, 1, 0]);
 if (Math.abs(level) > 1e-6) fail(`level camera roll was ${level}`);
