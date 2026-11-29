@@ -26,6 +26,8 @@ const KEYS = {
   step: ['BracketRight'],
   help: ['KeyH'],
   fullscreen: ['F11'],
+  camLog: ['F8'],
+  camMark: ['F9'],
 };
 
 /**
@@ -78,6 +80,8 @@ export class InputManager {
   private playback = { pause: false, step: false, help: false };
   /** Set when pointerrawupdate already recorded this frame's motion. */
   private sawPointerDelta = false;
+  private rawLook = { x: 0, y: 0 };
+  private camLogEdges = { toggle: false, mark: false };
   private canvas: HTMLElement;
   private padButtons = { a: false, b: false, x: false, y: false, rb: false, rt: false, rs: false, l3: false, dLeft: false };
   private lastGrabMs = -1;
@@ -477,6 +481,8 @@ export class InputManager {
     );
     if (move.lengthSq() > 1) move.normalize();
 
+    this.rawLook.x = this.mouseDelta.x;
+    this.rawLook.y = this.mouseDelta.y;
     const lookDelta = {
       x: this.mouseDelta.x * INPUT.mouseSensitivity,
       y: this.mouseDelta.y * INPUT.mouseSensitivity,
@@ -513,6 +519,10 @@ export class InputManager {
       // Wheel-up (negative deltaY) lengthens the aim. ~3 units per notch.
       aimRangeDelta: -this.wheel * 0.03,
       callForPass: this.anyJust(KEYS.callForPass),
+    };
+    this.camLogEdges = {
+      toggle: this.anyJust(KEYS.camLog),
+      mark: this.anyJust(KEYS.camMark),
     };
     this.wheel = 0;
 
@@ -560,5 +570,29 @@ export class InputManager {
   /** Pause and single-step edges from the sample that just ran. */
   takePlayback(): { pause: boolean; step: boolean; help: boolean } {
     return this.playback;
+  }
+
+  /** F8 / F9 edges from the sample that just ran. */
+  takeCamLog(): { toggle: boolean; mark: boolean } {
+    const edges = this.camLogEdges;
+    this.camLogEdges = { toggle: false, mark: false };
+    return edges;
+  }
+
+  /** Pixel deltas from the sample that just ran, before look sensitivity. */
+  rawMouse(): { x: number; y: number } {
+    return { x: this.rawLook.x, y: this.rawLook.y };
+  }
+
+  isPointerLocked(): boolean {
+    return this.pointerLocked;
+  }
+
+  heldKeys(): string[] {
+    return [...this.keys];
+  }
+
+  mouseButtons(): { left: boolean; right: boolean } {
+    return { left: this.lmbDown, right: this.rmbDown };
   }
 }

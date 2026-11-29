@@ -1,4 +1,5 @@
-import { FIXED_DT } from './constants';
+import { ARENA_RADIUS, FIXED_DT } from './constants';
+import { CameraLog, cameraRoll, quatToEulerYXZ, type Vec3 } from '../input/cameraLog';
 import { ballInFlight, createScaleEase, gameFrameDt, playbackScale, stepScaleEase, takeFixedSteps } from '../sim/timeScale';
 import { InputManager } from '../input/InputManager';
 import { SceneView } from '../render/SceneView';
@@ -78,6 +79,8 @@ export class Game {
   private sim: Simulation;
   private view: SceneView;
   private input: InputManager;
+  private camLog = new CameraLog();
+  private camBadge: HTMLElement | null = null;
   private dev: DevPanel;
   private front: FrontDoor | null = null;
   private net: NetSession | null = null;
@@ -263,6 +266,11 @@ export class Game {
     this.goalBanner = document.getElementById('goal-banner');
 
     this.view.applyVisuals(this.visuals());
+    this.camBadge = document.getElementById('cam-rec');
+    this.dev.onToggleCamLog = () => this.toggleCamLog();
+    this.dev.onMarkCamLog = () => {
+      this.camLog.mark();
+    };
     this.onResize();
     window.addEventListener('resize', this.onResize);
   }
@@ -451,10 +459,91 @@ export class Game {
     this.lastZoom = this.sim.isZoomOut(fresh);
     this.view.sync(this.sim, this.lastZoom, gameDt, dt);
     this.view.render();
+    this.recordCamera(dt);
     this.updateHud();
 
     requestAnimationFrame(this.frame);
   };
+
+  /** F8 toggles. The sample is skipped entirely unless a log is open. */
+  private recordCamera(dt: number): void {
+    const limitClimb = this.sim.takeLimitClimb();
+    const edge = this.input.takeCamLog();
+    if (edge.toggle) this.toggleCamLog();
+    if (!this.camLog.recording) return;
+    if (edge.mark) this.camLog.mark();
+    if (limitClimb) this.camLog.note('limit-climb');
+    if (this.view.chaseSample().rebuilt) this.camLog.note('up-rebuild');
+    this.camLog.capture(this.cameraSample(dt, limitClimb));
+  }
+
+  private toggleCamLog(): void {
+    const on = this.camLog.toggle();
+    this.sim.onCamNote = on ? (kind) => this.camLog.note(kind) : null;
+    if (this.camBadge) this.camBadge.hidden = !on;
+    this.dev.setCamLogRecording(on);
+    if (!on) this.camLog.download();
+  }
+
+  private cameraSample(dt: number, limitClimb: boolean) {
+    const human = this.sim.getHuman();
+    const camera = this.view.camera;
+    const chase = this.view.chaseSample();
+    camera.updateMatrixWorld();
+    const e = camera.matrixWorld.elements;
+    const forward: Vec3 = [-e[8]!, -e[9]!, -e[10]!];
+    const camUp: Vec3 = [e[4]!, e[5]!, e[6]!];
+    const pos = camera.position;
+    const q = camera.quaternion;
+    const round = (n: number) => Math.round(n * 10000) / 10000;
+    const vec = (x: number, y: number, z: number): Vec3 => [round(x), round(y), round(z)];
+    const euler = quatToEulerYXZ(q.x, q.y, q.z, q.w);
+    const raw = this.input.rawMouse();
+    const buttons = this.input.mouseButtons();
+    const keys = this.input.heldKeys();
+    const dx = pos.x - human.position.x;
+    const dy = pos.y - human.position.y;
+    const dz = pos.z - human.position.z;
+    const world: Vec3 = this.sim.tunables.goalAxisUp ? [0, 0, 1] : [0, 1, 0];
+    const rise = keys.includes('Space') ? 1 : keys.some((code) => code.startsWith('Control')) ? -1 : 0;
+    return {
+      t: round(this.camLog.now()),
+      dt: round(dt),
+      mouse: [round(raw.x), round(raw.y)] as [number, number],
+      pointerLock: this.input.isPointerLocked(),
+      keys,
+      lmb: buttons.left,
+      rmb: buttons.right,
+      yaw: round(this.sim.yaw),
+      pitch: round(this.sim.pitch),
+      quat: [round(q.x), round(q.y), round(q.z), round(q.w)] as [number, number, number, number],
+      euler: vec(euler[0], euler[1], euler[2]),
+      camPos: vec(pos.x, pos.y, pos.z),
+      camFwd: vec(forward[0], forward[1], forward[2]),
+      camUp: vec(camUp[0], camUp[1], camUp[2]),
+      roll: round(cameraRoll(forward, camUp, world)),
+      boomPos: vec(chase.boom.x, chase.boom.y, chase.boom.z),
+      boomEased: vec(chase.eased.x, chase.eased.y, chase.eased.z),
+      upBefore: vec(chase.upBefore.x, chase.upBefore.y, chase.upBefore.z),
+      upAfter: vec(chase.upAfter.x, chase.upAfter.y, chase.upAfter.z),
+      upRebuilt: chase.rebuilt,
+      limitClimb,
+      rise,
+      action: human.actionPose,
+      throwPhase: round(this.sim.throwClock()),
+      kickPhase: round(this.sim.dropKickPhase(human.id)),
+      swimFwd: vec(human.facing.x, human.facing.y, human.facing.z),
+      swimUp: vec(human.up.x, human.up.y, human.up.z),
+      swimVel: vec(human.velocity.x, human.velocity.y, human.velocity.z),
+      ballCam: this.sim.tunables.ballCam,
+      ballCamLive: this.sim.ballCamLive(),
+      holding: human.hasBall && this.sim.ball.ownerId === human.id,
+      guard: this.sim.guarding,
+      leaveSphere: this.sim.tunables.camLeaveSphere,
+      outside: pos.length() > ARENA_RADIUS + 0.05,
+      boom: round(Math.hypot(dx, dy, dz)),
+    };
+  }
 
   private applyHelp(): void {
     const hints = document.getElementById('hints');
