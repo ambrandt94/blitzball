@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, BALL, CAMERA, FIXED_DT, GOAL, PLAYER, ROSTER, SHOT_ARC, setArenaRadius } from '../game/constants';
 import type { InputIntent } from '../game/types';
+import { runPlayInputChecks } from '../input/playInputCheck';
 import { PrimaryClickGate } from '../input/primaryClickGate';
 import { fitBallModel } from '../render/blitzball';
 import { ChaseRig } from '../render/chaseCamera';
@@ -18,7 +19,7 @@ import { matchRoster } from '../ui/matchPresets';
 import { Simulation } from './Simulation';
 import { goalCornerWorld, goalFrameCurve, goalMouthVertex, goalMouthZ, goalPlaneZ, inGoalPocket, pointInGoalMouth, resolveGoalRim, segmentScores } from './goal';
 import { kickFootPoint } from './kick';
-import { BODY_PITCH_LIMIT, lookBasis, rotateToward, stabilizeUp, transportUp } from './math';
+import { LOOK_PITCH_LIMIT, lookBasis, rotateToward, stabilizeUp, transportUp } from './math';
 import { arcControl, clampAimMarker, quadraticPoint, shapedControl } from './shotArc';
 import { constrainPlayerToSphere, resolveSphereWall } from './wallPhysics';
 import {
@@ -1430,9 +1431,27 @@ function checkCatch(): void {
   grab.claim = true;
   grab.shoot = true;
   grab.shootHeld = true;
+  sim.armShotAim(grab);
   sim.step(1 / 60, grab);
   if (!human.hasBall) fail('grab missed a ball in front of the chest');
   if (sim.shotAim.active) fail('the grab click started a throw');
+  const stillDown = blankIntent();
+  stillDown.shootHeld = true;
+  for (let i = 0; i < 8; i++) {
+    sim.armShotAim(stillDown);
+    sim.step(1 / 60, stillDown);
+    if (!human.hasBall || sim.shotAim.active) fail('holding the grab click armed a throw');
+  }
+  const releaseGrab = blankIntent();
+  sim.armShotAim(releaseGrab);
+  sim.step(1 / 60, releaseGrab);
+  if (!human.hasBall || sim.ball.ownerId !== human.id) fail('releasing the grab click threw the ball');
+  const again = blankIntent();
+  again.shoot = true;
+  again.shootHeld = true;
+  sim.armShotAim(again);
+  sim.step(1 / 60, again);
+  if (!sim.shotAim.active) fail('a new press after the grab did not start a throw');
 
   human.position.set(0, 0, 0);
   human.velocity.set(0, 0, 0);
@@ -4204,7 +4223,8 @@ function checkWindupSpin(): void {
   const charging = blankIntent();
   charging.shootHeld = true;
 
-  sim.yaw = 0;
+  sim.yaw = -Math.PI * 0.95;
+  sim.noteLookEdit();
   sim.armShotAim(charging);
   sim.step(1 / 60, charging);
   let maxFacing = 0;
@@ -4829,15 +4849,8 @@ function checkRlCamera(): void {
   const look = new THREE.Vector3(0, 0, 12);
   chase.snap(pos, look, new THREE.Vector3(0, -1, 0));
   if (chase.up.dot(world) > -0.5) fail('test camera did not start upside down');
-  let prev = chase.up.clone();
-  let maxStep = 0;
-  for (let i = 0; i < 30; i++) {
-    chase.step(pos, look, world, 0.9, 8, 1 / 60);
-    maxStep = Math.max(maxStep, angle(prev, chase.up));
-    prev.copy(chase.up);
-  }
-  if (maxStep > (20 * Math.PI) / 180) fail(`re-level snapped ${deg(maxStep).toFixed(1)}°`);
-  if (chase.up.dot(world) < 0.8) fail(`camera still rolled after 0.5s (${chase.up.y.toFixed(2)})`);
+  chase.step(pos, look, world, 0.9, 8, 1 / 60);
+  if (chase.up.dot(world) < 0.8) fail(`camera stayed rolled (${chase.up.y.toFixed(2)})`);
 
   const sim = new Simulation(defaultTunables());
   sim.kickoffLock = 0;
@@ -5006,6 +5019,9 @@ function checkOrientationSoak(): void {
     }
   };
   const reseat = () => {
+    const basis = lookBasis(sim.yaw, sim.pitch, sim.tunables.goalAxisUp);
+    human.facing.copy(basis.forward);
+    human.up.copy(basis.up);
     const pose = sim.getCameraPose(blankIntent());
     chase.snap(pose.position, pose.target, pose.up);
     prevFace.copy(human.facing);
@@ -5167,8 +5183,8 @@ function checkStableFrame(): void {
     prev.up.copy(human.up);
     prev.look.copy(look);
     primed.on = true;
-    if (Math.abs(pitchOf(human.facing)) > BODY_PITCH_LIMIT + 0.03) {
-      fail(`pitch ${deg(pitchOf(human.facing)).toFixed(1)}° passed vertical during ${label}`);
+    if (Math.abs(pitchOf(human.facing)) > LOOK_PITCH_LIMIT + 0.03) {
+      fail(`pitch ${deg(pitchOf(human.facing)).toFixed(1)}° passed the look cap during ${label}`);
     }
     const belly = bellyDot(human.facing, human.up, world);
     if (belly < minBelly) fail(`body rolled during ${label} (${belly.toFixed(2)})`);
@@ -5391,7 +5407,7 @@ function checkStableFrame(): void {
         }
         prevUp.copy(human.up);
         primed = true;
-        if (Math.abs(pitchOf(human.facing)) > BODY_PITCH_LIMIT + 0.03) fail(`fuzz pitch passed vertical in episode ${episode}`);
+        if (Math.abs(pitchOf(human.facing)) > LOOK_PITCH_LIMIT + 0.03) fail(`fuzz pitch passed the look cap in episode ${episode}`);
         if (pose.up.dot(world) < -0.02 || chase.up.dot(world) < -0.05) fail(`fuzz camera flipped in episode ${episode}`);
       }
       if (bellyDot(human.facing, human.up, world) < 0.8) fail(`fuzz left the body rolled in episode ${episode}`);
@@ -5474,6 +5490,7 @@ export function runRotationChecks(): void {
   checkOrientationSoak();
   checkStableFrame();
   checkRlCamera();
+  runPlayInputChecks();
   checkCamera(false, false);
   checkCamera(false, true);
   checkCamera(true, false);
