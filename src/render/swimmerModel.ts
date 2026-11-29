@@ -509,8 +509,53 @@ export interface ForgeBody {
 }
 
 /**
- * Dress a swimmer in a Character Forge body. Swim, Tread, and Idle keep the
- * same crossfade as the old GLB. The throw hand's ball sits on `hand_r`.
+ * Idle clip names, first match wins. A kit that ships `float` becomes the
+ * resting loop with no further code change. Standing `Idle` is not in this
+ * list: it is a walk-cycle rest and pulls a swimmer upright.
+ */
+export const IDLE_CLIP_NAMES = ['float', 'Float'] as const;
+
+/** `float` when the kit has it, otherwise Tread. Never the standing Idle. */
+export function resolveIdleClip(
+  clips: { [name: string]: THREE.AnimationClip | undefined },
+  tread: THREE.AnimationClip,
+): THREE.AnimationClip {
+  for (const name of IDLE_CLIP_NAMES) {
+    const clip = clips[name];
+    if (clip && clip.tracks.length > 0) return clip;
+  }
+  for (const [name, clip] of Object.entries(clips)) {
+    if (name.toLowerCase() === 'float' && clip && clip.tracks.length > 0) return clip;
+  }
+  return tread;
+}
+
+function keepPlaying(action: THREE.AnimationAction | null): void {
+  if (!action) return;
+  action.enabled = true;
+  action.setLoop(THREE.LoopRepeat, Infinity);
+  if (!action.isRunning()) action.play();
+}
+
+/**
+ * Menu preview and any body that is not on the field. Plays the resting clip
+ * so the mesh cannot sit in the bind pose.
+ */
+export function stepRestPose(body: { mixer: THREE.AnimationMixer; clips: { [name: string]: THREE.AnimationClip | undefined } }, dt: number): void {
+  const tread = body.clips.Tread;
+  if (!tread) return;
+  const clip = resolveIdleClip(body.clips, tread);
+  const action = body.mixer.clipAction(clip);
+  keepPlaying(action);
+  action.setEffectiveWeight(1);
+  action.setEffectiveTimeScale(0.75);
+  body.mixer.update(Math.max(0, dt));
+}
+
+/**
+ * Dress a swimmer in a Character Forge body. Swim blends with Tread, and the
+ * resting loop is `float` when that clip exists, otherwise Tread. The throw
+ * hand's ball sits on `hand_r`.
  */
 export function attachForgeSwimmer(group: THREE.Group, body: ForgeBody, playerId: number): SwimmerRig | null {
   const existing = group.userData.swimmerRig as SwimmerRig | undefined;
@@ -538,21 +583,19 @@ export function attachForgeSwimmer(group: THREE.Group, body: ForgeBody, playerId
     const lowerR = requireBone(wrapper, 'LowerArm_R');
     const handR = requireBone(wrapper, 'Hand_R');
     const mixer = body.mixer;
+    // Drop any clip the runtime started. A standing Idle, or a stopped mixer
+    // left on the bind pose, is the T-pose.
+    mixer.stopAllAction();
     const swim = mixer.clipAction(swimClip);
     const tread = mixer.clipAction(treadClip);
-    // The default Idle is a full-body standing clip. Under Swim and Tread it
-    // pulls the swimmer upright, so those two clips play on their own.
-    const idleClip = null;
-    const idle = idleClip ? mixer.clipAction(idleClip) : null;
-    swim.setLoop(THREE.LoopRepeat, Infinity);
-    tread.setLoop(THREE.LoopRepeat, Infinity);
-    swim.play();
-    tread.play();
-    if (idle) {
-      idle.setLoop(THREE.LoopRepeat, Infinity);
-      idle.play();
-      idle.setEffectiveWeight(0);
-    }
+    const idleClip = resolveIdleClip(body.clips, treadClip);
+    // One action per clip. When the rest loop is Tread itself, that action is
+    // `tread` and a second idle action would be the same object.
+    const idle = idleClip === treadClip ? null : mixer.clipAction(idleClip);
+    keepPlaying(swim);
+    keepPlaying(tread);
+    keepPlaying(idle);
+    if (idle) idle.setEffectiveWeight(0);
     swim.time = (playerId * 0.41) % Math.max(0.01, swim.getClip().duration);
     tread.time = (playerId * 0.27) % Math.max(0.01, tread.getClip().duration);
     tread.setEffectiveWeight(1);
@@ -893,6 +936,11 @@ export function updateSwimmerRig(
 ): void {
   const tun = sim.tunables;
   const stiffness = Math.max(0.5, tun.blendStiffness);
+  // Kit refits call stopAllAction. Restart the loops or the skeleton stays
+  // on the bind pose, which reads as a T-pose.
+  keepPlaying(rig.swim);
+  keepPlaying(rig.tread);
+  keepPlaying(rig.idle);
   const speed = player.velocity.length();
   const cruise = Math.max(4, tun.playerMaxSpeed * tun.sprintMult);
   const speed01 = Math.min(1, speed / cruise);
