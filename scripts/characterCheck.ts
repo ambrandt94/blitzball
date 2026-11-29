@@ -25,7 +25,7 @@ for (const id of ['trunks', 'onepiece', 'boardshorts', 'boardshorts_asym']) {
 }
 if (!manifest.clips.Swim || !manifest.clips.Tread || !manifest.clips.Float) fail('kit clips');
 if (!manifest.clips.ThrowOverhand || !manifest.clips.KickDrop) fail('kit action clips');
-if ((manifest as { version?: string }).version !== '1.3.0') fail('kit version');
+if ((manifest as { version?: string }).version !== '1.3.1') fail('kit version');
 const eventsOf = (name: string) =>
   (manifest.clips[name] as { events?: { name: string; time: number }[] }).events ?? [];
 const throwRelease = eventsOf('ThrowOverhand').find((event) => event.name === 'release');
