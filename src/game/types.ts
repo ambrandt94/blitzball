@@ -261,6 +261,11 @@ export interface Tunables {
   wideDistance: number;
   /** Keep the chase camera inside the shell. Off lets a long follow sit outside. */
   camShell: boolean;
+  /**
+   * When on, the chase boom is not shortened at the shell, so the camera can
+   * sit outside the sphere and look in. Default off: the boom stays inside.
+   */
+  camLeaveSphere: boolean;
   /** Named camera setup. `custom` means the sliders no longer match a preset. */
   cameraPreset: CameraPresetId;
   /** Stadium sunbeams. Off hides them; strength scales what is left at the shell. */

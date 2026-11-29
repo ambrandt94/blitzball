@@ -578,6 +578,7 @@ export class Game {
           ? `landing ${this.sim.landingMarker.lockId !== null ? 'mate' : 'free'}`
           : 'landing off',
         this.sim.getHuman().catchReady ? 'catch ready' : this.sim.catchStance ? 'squared up' : 'catch off',
+        ...(this.debugPlay ? [this.sim.debugOrientation(this.lastZoom)] : []),
         this.rosterLine(),
         this.tunables.showAiIntent
           ? this.sim.aiIntents.map((mark) => `ai${mark.id} ${mark.kind}`).join(' ') || 'ai idle'

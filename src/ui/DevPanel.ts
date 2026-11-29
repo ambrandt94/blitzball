@@ -752,6 +752,7 @@ export class DevPanel {
       this.camBool('Ball cam', 'ballCam');
       this.camRange('Wide distance', 'wideDistance', 12, 70, 0.5);
       this.camBool('Shell collision', 'camShell');
+      this.camBool('Camera can leave sphere', 'camLeaveSphere');
       this.bool('Goal-axis up', 'goalAxisUp');
       this.bool('Zoom hold (V / LB)', 'zoomHoldMode');
       this.bool('Invert look X', 'mouseLookInvertX');

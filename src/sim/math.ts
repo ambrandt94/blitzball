@@ -48,6 +48,7 @@ const _qFrom = new THREE.Quaternion();
 const _chase = new THREE.Vector3();
 const _fromF = new THREE.Vector3();
 const _toF = new THREE.Vector3();
+const _pitchFlat = new THREE.Vector3();
 
 /**
  * Shortest-arc step of a direction.
@@ -174,7 +175,8 @@ export function screenUp(
   }
   fwd.normalize();
   out.copy(worldUp).addScaledVector(fwd, -worldUp.dot(fwd));
-  if (out.lengthSq() < 0.04) {
+  // cos²(85°) is about 0.0076, so a look at the pitch cap still has a horizon.
+  if (out.lengthSq() < 0.004) {
     out.copy(fallback).addScaledVector(fwd, -fallback.dot(fwd));
     if (out.lengthSq() < 1e-8) out.set(0, 1, 0).addScaledVector(fwd, -fwd.y);
     if (out.lengthSq() < 1e-8) out.set(1, 0, 0);
@@ -311,6 +313,87 @@ export function transportUp(up: THREE.Vector3, fromForward: THREE.Vector3, toFor
 
 /** Camera pitch stops here so the horizon cannot roll through vertical. */
 export const LOOK_PITCH_LIMIT = (85 * Math.PI) / 180;
+
+/**
+ * Body pitch stops short of the camera. One swim step is about 11°, and a
+ * nose that reaches the pole comes out the other side upside down.
+ */
+export const BODY_PITCH_LIMIT = (80 * Math.PI) / 180;
+
+/** Most the belly may roll in one frame while an old inversion is clearing. */
+const UPRIGHT_STEP = (11 * Math.PI) / 180;
+
+/**
+ * Keep `forward` inside ±maxPitch of the horizon, on the heading it already
+ * has. A straight-up wish has no heading; `headingHint` stops that case from
+ * yawing onto an arbitrary axis.
+ */
+export function clampForwardPitch(
+  forward: THREE.Vector3,
+  worldUp: THREE.Vector3,
+  maxPitch = BODY_PITCH_LIMIT,
+  headingHint?: THREE.Vector3,
+): void {
+  if (forward.lengthSq() < 1e-8) return;
+  forward.normalize();
+  const along = THREE.MathUtils.clamp(forward.dot(worldUp), -1, 1);
+  if (Math.abs(along) <= Math.sin(maxPitch) + 1e-4) return;
+  const sign = along >= 0 ? 1 : -1;
+  _pitchFlat.copy(forward).addScaledVector(worldUp, -along);
+  if (_pitchFlat.lengthSq() < 1e-5 && headingHint && headingHint !== forward) {
+    _pitchFlat.copy(headingHint).addScaledVector(worldUp, -headingHint.dot(worldUp));
+  }
+  if (_pitchFlat.lengthSq() < 1e-5) {
+    _pitchFlat.set(1, 0, 0);
+    if (Math.abs(worldUp.dot(_pitchFlat)) > 0.9) _pitchFlat.set(0, 0, 1);
+    _pitchFlat.addScaledVector(worldUp, -_pitchFlat.dot(worldUp));
+  }
+  if (_pitchFlat.lengthSq() < 1e-8) return;
+  _pitchFlat.normalize();
+  forward
+    .copy(_pitchFlat)
+    .multiplyScalar(Math.cos(maxPitch))
+    .addScaledVector(worldUp, sign * Math.sin(maxPitch));
+}
+
+/**
+ * The swimmer is yaw and pitch only. `up` is world up projected off the
+ * nose. A normal turn lands on that projection in one step. An upside-down
+ * belly rolls back around the nose, 12° at a time, and cannot stay rolled.
+ */
+export function lockUpright(
+  facing: THREE.Vector3,
+  up: THREE.Vector3,
+  worldUp: THREE.Vector3,
+): void {
+  clampForwardPitch(facing, worldUp, BODY_PITCH_LIMIT, facing);
+  const fwd = _chase.copy(facing);
+  if (fwd.lengthSq() < 1e-8) return;
+  fwd.normalize();
+  _hint.copy(worldUp).addScaledVector(fwd, -worldUp.dot(fwd));
+  if (_hint.lengthSq() < 1e-4) {
+    up.addScaledVector(fwd, -up.dot(fwd));
+    if (up.lengthSq() < 1e-8) up.set(1, 0, 0).addScaledVector(fwd, -fwd.x);
+    else up.normalize();
+    return;
+  }
+  _hint.normalize();
+  up.addScaledVector(fwd, -up.dot(fwd));
+  if (up.lengthSq() < 1e-8) {
+    up.copy(_hint);
+    return;
+  }
+  up.normalize();
+  const align = THREE.MathUtils.clamp(up.dot(_hint), -1, 1);
+  const theta = Math.acos(align);
+  if (theta <= UPRIGHT_STEP) {
+    up.copy(_hint);
+    return;
+  }
+  _axis.crossVectors(up, _hint);
+  const sign = fwd.dot(_axis) < 0 ? -1 : 1;
+  up.applyAxisAngle(fwd, sign * UPRIGHT_STEP).normalize();
+}
 
 export function clampLookPitch(pitch: number): number {
   return THREE.MathUtils.clamp(pitch, -LOOK_PITCH_LIMIT, LOOK_PITCH_LIMIT);

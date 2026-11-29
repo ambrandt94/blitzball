@@ -199,6 +199,20 @@ void main() {
   float fr = 1.0 - (1.0 - f) / max(uRimWidth, 0.01);
   vec3 nv = normalize((uView * vec4(n, 0.0)).xyz);
 
+  // Outside the shell, show the pool through the glass: the rendered scene,
+  // a little of the water tint, and a fresnel rim. The dithered body is for
+  // the inside of the sphere.
+  if (uRefraction > 0.5) {
+    vec3 scene = texture(uBg, clamp(suv, 0.001, 0.999)).rgb;
+    float glass = smoothstep(0.2, 0.82, f);
+    vec3 col = mix(scene, uInsideCaustic, 0.28 + 0.34 * glass);
+    float web = webMask(p, n, vp, cvp, uWebTile);
+    col = mix(col, uInsideCaustic, web * 0.28 * (1.0 - glass));
+    col = mix(col, uHlColB, smoothstep(0.42, 0.88, f) * 0.9);
+    fragColor = vec4(gradeWater(col), 1.0);
+    return;
+  }
+
   vec3 col;
   float k, alpha = 1.0;
   if (uRefraction < 0.5 && uFallbackBlend > 0.5) alpha = floor(uFallbackOpacity * 4.0 + 0.5) / 4.0;
