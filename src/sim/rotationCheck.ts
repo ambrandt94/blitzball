@@ -2864,6 +2864,57 @@ function solo(sim: Simulation): ReturnType<Simulation['getHuman']> {
   return sim.getHuman();
 }
 
+function checkOrbitCamera(): void {
+  const sim = new Simulation(defaultTunables());
+  sim.kickoffLock = 0;
+  sim.yaw = 0.4;
+  sim.pitch = 0.25;
+  sim.noteLookEdit();
+  const heading = sim.yaw;
+  const pitch = sim.pitch;
+  const look = blankIntent();
+  look.lookDelta = { x: 0.35, y: 0 };
+  sim.applyFrameLook(look, 1 / 60);
+  if (Math.abs(sim.yaw - (heading + 0.35)) > 1e-4) fail('chase look did not turn the heading');
+  sim.yaw = heading;
+  sim.pitch = pitch;
+  sim.noteOrbitToggle(true);
+  if (sim.cameraMode() !== 'orbit') fail('Tab did not enter orbit');
+  look.lookDelta = { x: 0.6, y: -0.2 };
+  sim.applyFrameLook(look, 1 / 60);
+  if (Math.abs(sim.yaw - heading) > 1e-6 || Math.abs(sim.pitch - pitch) > 1e-6) fail('orbit turned the swimmer');
+  if (Math.abs(sim.orbitYaw - 0.6) > 1e-4) fail(`orbit yaw was ${sim.orbitYaw.toFixed(3)}`);
+  const human = sim.getHuman();
+  human.position.set(0, 0, 0);
+  human.velocity.set(0, 0, 0);
+  sim.step(1 / 60, blankIntent());
+  const swim = lookBasis(sim.yaw, sim.pitch, false).forward;
+  if (human.facing.dot(swim) < 0.99) fail('the body left its swim heading');
+  const pose = sim.getCameraPose(blankIntent());
+  const view = pose.target.clone().sub(pose.position).normalize();
+  const orbit = lookBasis(sim.yaw + sim.orbitYaw, sim.pitch + sim.orbitPitch, false).forward;
+  if (view.dot(orbit) < 0.99) fail('the camera did not sit on the orbit');
+  if (Math.abs(pose.up.y) < 0.2) fail('the orbit frame rolled');
+
+  sim.pitch = LOOK_PITCH_LIMIT;
+  sim.noteLookEdit();
+  look.lookDelta = { x: 0.4, y: -3 };
+  sim.applyFrameLook(look, 1 / 60);
+  const capped = lookBasis(sim.yaw + sim.orbitYaw, Math.min(LOOK_PITCH_LIMIT, sim.pitch + sim.orbitPitch), false);
+  if (capped.forward.y < Math.sin(LOOK_PITCH_LIMIT) - 0.02) fail('orbit pitch left the cap');
+  if (sim.pitch + sim.orbitPitch > LOOK_PITCH_LIMIT + 1e-4) fail('orbit pitch passed the pole cap');
+  if (Math.abs(sim.pitch - LOOK_PITCH_LIMIT) > 1e-4) fail('the swim pitch moved at the cap');
+
+  const held = sim.orbitYaw;
+  sim.noteOrbitToggle(true);
+  if (sim.cameraMode() !== 'return') fail('the second Tab did not start the return');
+  sim.tunables.orbitReturn = 8;
+  for (let i = 0; i < 90; i++) sim.applyFrameLook(blankIntent(), 1 / 60);
+  if (sim.cameraMode() !== 'chase') fail('the orbit did not ease back');
+  if (Math.abs(sim.orbitYaw) > 1e-6 || Math.abs(sim.orbitPitch) > 1e-6) fail('the offset was left behind');
+  if (Math.sign(held) !== 0 && Math.abs(sim.yaw - heading) > 1e-4) fail('the return changed the heading');
+}
+
 function checkPalmSocket(): void {
   if (Math.abs(BALL.radius - 0.11) > 1e-6) fail(`ball radius is ${BALL.radius}, expected a 22 cm volleyball`);
   if (defaultTunables().ballRadius !== BALL.radius) fail('the settings default drifted from the ball radius');
@@ -5589,6 +5640,7 @@ export function runRotationChecks(): void {
   checkWideCamera();
   checkBallFit();
   checkPalmSocket();
+  checkOrbitCamera();
   checkSpeeds();
   checkBurst();
   checkPointerLockGuard();

@@ -153,6 +153,10 @@ export interface Tunables {
   limitClimb: number;
   /** How strongly R/F, and Space/Ctrl, rise and sink against WASD. */
   riseWeight: number;
+  /** Mouse scale while Tab is orbiting the camera. 1 matches normal look. */
+  orbitSens: number;
+  /** How fast Tab eases the orbit back onto the chase view, in 1/seconds. */
+  orbitReturn: number;
   /** Extra speed scale while right-click is the goalie guard (W/S are world up/down). */
   goalieGuardSpeed: number;
   /** How far the guard aim must leave centre before the catch is high, low, left, or right. */
@@ -544,4 +548,6 @@ export interface InputIntent {
   /** B. Toggle the ball camera. */
   ballCamToggle: boolean;
   toggleDev: boolean;
+  /** Tab. Enter or leave the orbit camera. */
+  orbitToggle?: boolean;
 }

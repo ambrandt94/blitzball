@@ -321,6 +321,7 @@ export class FrontDoor {
       note('Left click grabs. Double-click dives. Hold left click to throw, and move the mouse or right stick to curve. Let go and it straightens.'),
       note('C kicks. Q dives. T passes. L levels. P pauses.'),
       note('B toggles ball cam. D-pad left does it on a controller. It starts off.'),
+      note('Tab orbits the camera around you without turning your swim. The angle stays where you leave it. Tab again eases back to the chase view.'),
       skip,
       choice('Play', () => this.start(true)),
       choice('Back', () => this.show('mode')),

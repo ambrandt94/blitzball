@@ -700,6 +700,20 @@
       #dev-panel .water-look {
         flex-wrap: wrap;
       }
+      #orbit-mode {
+        position: absolute;
+        bottom: 78px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: rgba(8, 24, 42, 0.82);
+        color: #d7f4ff;
+        font: 700 13px ui-monospace, monospace;
+        letter-spacing: 0.14em;
+        pointer-events: none;
+        z-index: 6;
+      }
       #cam-rec {
         position: absolute;
         bottom: 18px;
@@ -749,6 +763,7 @@
         <div id="possession" class="free">Ball free</div>
         <div id="net-names" hidden></div>
         <div id="debug-stats"></div>
+        <div id="orbit-mode" hidden>ORBIT</div>
         <div id="cam-rec" hidden>REC</div>
         <ul id="hints">
           <li><kbd>WASD</kbd> swim · <kbd>R</kbd> rise · <kbd>F</kbd> sink</li>
@@ -758,6 +773,7 @@
           <li><kbd>C</kbd> kick · <kbd>Q</kbd> dive</li>
           <li><kbd>X</kbd> grab · <kbd>Z</kbd> drop · <kbd>T</kbd> pass · <kbd>Space</kbd>/<kbd>Ctrl</kbd> also rise/sink</li>
           <li><kbd>G</kbd> call pass · <kbd>B</kbd> ball cam · <kbd>V</kbd> zoom</li>
+          <li><kbd>Tab</kbd> orbit camera · <kbd>Tab</kbd> again returns</li>
           <li><kbd>L</kbd> level · <kbd>P</kbd> pause · <kbd>]</kbd> step · <kbd>H</kbd> hide</li>
           <li><kbd>F8</kbd> record camera · <kbd>F9</kbd> mark glitch</li>
           <li>Pad: <kbd>X</kbd> grab · double <kbd>X</kbd> / <kbd>Y</kbd> / <kbd>RB</kbd> dive · <kbd>L3</kbd> drop · <kbd>D-left</kbd> ball cam</li>
