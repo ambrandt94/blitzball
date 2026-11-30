@@ -36,6 +36,7 @@ function frame(t: number, yaw = 0, roll = 0): CamFrame {
     upRebuilt: false,
     limitClimb: false,
     rise: 0,
+    camMode: 'chase',
     action: 'none',
     throwPhase: -1,
     kickPhase: -1,

@@ -305,6 +305,14 @@ export class Simulation {
   private ballPreWall = new THREE.Vector3();
   yaw = 0;
   pitch = 0;
+  /**
+   * Tab orbit, held only. The offset is around the swimmer's heading.
+   * Releasing Tab eases it away at once; the angle is not kept.
+   */
+  orbiting = false;
+  orbitYaw = 0;
+  orbitPitch = 0;
+  private orbitReturning = false;
   zoomOutLatched = false;
   humanId = 0;
   /** Seconds remaining before play is live (kickoff / after goal). */
@@ -1003,6 +1011,25 @@ export class Simulation {
     this.charge.kind = kick ? 'kick' : 'shoot';
   }
 
+  /** Tab held orbits. Releasing it eases back to ball cam or the chase view. */
+  noteOrbitHold(held: boolean): void {
+    if (held) {
+      this.orbiting = true;
+      this.orbitReturning = false;
+      return;
+    }
+    if (!this.orbiting) return;
+    this.orbiting = false;
+    this.orbitReturning = Math.abs(this.orbitYaw) > 1e-4 || Math.abs(this.orbitPitch) > 1e-4;
+  }
+
+  /** What the camera log should record. Return stays set until the ease finishes. */
+  cameraMode(): 'chase' | 'orbit' | 'return' {
+    if (this.orbiting) return 'orbit';
+    if (this.orbitReturning) return 'return';
+    return 'chase';
+  }
+
   applyFrameLook(intent: InputIntent, frameDt = 1 / 60): void {
     const sx = this.tunables.mouseLookInvertX ? -1 : 1;
     const sy = this.tunables.mouseLookInvertY ? -1 : 1;
@@ -1027,18 +1054,55 @@ export class Simulation {
       }
       return;
     }
-    // Yaw around world up, pitch clamped so the camera cannot roll over.
+    // The aim itself is immediate. ChaseRig is what lags the boom, not the aim.
     // Ball cam owns the angles while it is on, except while this player is
     // carrying: the ball sits in the hand and chasing it spins the view.
-    if (this.ballCamEngaged()) return;
-    // The aim itself is immediate. ChaseRig is what lags the boom, not the aim.
+    // A held Tab is free look, so it runs before that handoff.
     const stickX = intent.aimStick?.x ?? 0;
     const stickY = intent.aimStick?.y ?? 0;
-    this.yaw += (intent.lookDelta.x + stickX * INPUT.gamepadLookSens * dt) * sx;
-    const rawPitch = this.pitch - (intent.lookDelta.y + stickY * INPUT.gamepadLookSens * dt) * sy;
+    const lookX = (intent.lookDelta.x + stickX * INPUT.gamepadLookSens * dt) * sx;
+    const lookY = (intent.lookDelta.y + stickY * INPUT.gamepadLookSens * dt) * sy;
+    if (this.orbiting) {
+      this.orbitLook(lookX, lookY);
+      return;
+    }
+    if (this.orbitReturning) this.easeOrbit(dt);
+    if (this.ballCamEngaged()) return;
+    this.yaw += lookX;
+    const rawPitch = this.pitch - lookY;
     const clampedPitch = clampLookPitch(rawPitch);
     if (clampedPitch !== rawPitch) this.onCamNote?.('pitch-clamp');
     this.pitch = clampedPitch;
+  }
+
+  /** Mouse orbits around the swimmer. Heading (yaw/pitch) does not move. */
+  private orbitLook(lookX: number, lookY: number): void {
+    const sens = this.orbitSens();
+    this.orbitYaw = wrapOrbit(this.orbitYaw + lookX * sens);
+    const raw = this.orbitPitch - lookY * sens;
+    const lo = -LOOK_PITCH_LIMIT - this.pitch;
+    const hi = LOOK_PITCH_LIMIT - this.pitch;
+    const clamped = THREE.MathUtils.clamp(raw, Math.min(lo, hi), Math.max(lo, hi));
+    if (clamped !== raw) this.onCamNote?.('pitch-clamp');
+    this.orbitPitch = clamped;
+  }
+
+  /** Shortest way back onto the chase or ball-cam view. The pole is not a flip. */
+  private easeOrbit(dt: number): void {
+    const rate = Math.max(0.2, this.tunables.orbitReturn);
+    const follow = 1 - Math.exp(-rate * Math.max(0, dt));
+    this.orbitYaw += (0 - this.orbitYaw) * follow;
+    this.orbitPitch += (0 - this.orbitPitch) * follow;
+    if (Math.abs(this.orbitYaw) < 0.004 && Math.abs(this.orbitPitch) < 0.004) {
+      this.orbitYaw = 0;
+      this.orbitPitch = 0;
+      this.orbitReturning = false;
+    }
+  }
+
+  private orbitSens(): number {
+    const sens = this.tunables.orbitSens;
+    return Number.isFinite(sens) ? Math.max(0.05, sens) : 1;
   }
 
   /**
@@ -1114,6 +1178,7 @@ export class Simulation {
   }
 
   private ballCamEngaged(): boolean {
+    if (this.orbiting) return false;
     if (!this.tunables.ballCam || this.shotAim.active) return false;
     const human = this.getHuman();
     return !(human.hasBall && this.ball.ownerId === human.id);
@@ -1173,6 +1238,15 @@ export class Simulation {
   private cameraBasis(): { forward: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; worldUp: THREE.Vector3 } {
     this.pitch = clampLookPitch(this.pitch);
     return lookBasis(this.yaw, this.pitch, this.tunables.goalAxisUp);
+  }
+
+  /**
+   * Picture direction. Orbit is an offset from the swim heading, clamped with
+   * the same pitch cap so the boom cannot roll over at the pole.
+   */
+  private viewBasis(): { forward: THREE.Vector3; right: THREE.Vector3; up: THREE.Vector3; worldUp: THREE.Vector3 } {
+    const pitch = clampLookPitch(this.pitch + this.orbitPitch);
+    return lookBasis(this.yaw + this.orbitYaw, pitch, this.tunables.goalAxisUp);
   }
 
   private movePlayer(
@@ -3721,7 +3795,7 @@ export class Simulation {
     fov: number;
   } {
     const human = this.getHuman();
-    const basis = this.cameraBasis();
+    const basis = this.viewBasis();
     const zoom = this.isZoomOut(intent);
     const catch01 = this.catchFrame;
     const span = Math.max(0.25, this.tunables.shoulderOffset);
@@ -3872,7 +3946,7 @@ export class Simulation {
   private lookIdle = 0;
 
   private updateRecenter(intent: InputIntent, dt: number): void {
-    if (!this.tunables.camRecenter || this.shotAim.active || this.power.capturing()) {
+    if (!this.tunables.camRecenter || this.shotAim.active || this.power.capturing() || this.orbiting || this.orbitReturning) {
       this.lookIdle = 0;
       return;
     }
@@ -3987,4 +4061,13 @@ export class Simulation {
     this.landingMarker.focusRadius = this.focusRadius(hand, this.landingMarker.position);
     this.landingMarker.distance = this.landingMarker.position.distanceTo(hand);
   }
+}
+
+/** Keep an orbit offset on the short arc so the return ease does not loop the long way. */
+function wrapOrbit(angle: number): number {
+  const turn = Math.PI * 2;
+  let wrapped = angle % turn;
+  if (wrapped > Math.PI) wrapped -= turn;
+  if (wrapped < -Math.PI) wrapped += turn;
+  return wrapped;
 }

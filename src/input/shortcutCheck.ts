@@ -8,6 +8,7 @@ function fail(message: string): never {
   throw new Error(message);
 }
 
+if (!browserKeyBlocked('Tab', false)) fail('Tab should be swallowed so it does not move focus');
 if (!browserKeyBlocked('Space', false)) fail('Space should be swallowed');
 if (!browserKeyBlocked('ControlLeft', false)) fail('left Ctrl should be swallowed');
 if (!browserKeyBlocked('ControlRight', false)) fail('right Ctrl should be swallowed');

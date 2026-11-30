@@ -81,6 +81,7 @@ export class Game {
   private input: InputManager;
   private camLog = new CameraLog();
   private camBadge: HTMLElement | null = null;
+  private orbitBadge: HTMLElement | null = null;
   private dev: DevPanel;
   private front: FrontDoor | null = null;
   private net: NetSession | null = null;
@@ -113,7 +114,7 @@ export class Game {
   private goalBanner: HTMLElement | null;
   private lastThrowFeedback = 0;
   private audioCtx: AudioContext | null = null;
-  private shotMode: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | 'held' | 'catch' | null = null;
+  private shotMode: 'wide' | 'inside' | 'ball' | 'windup' | 'bank' | 'play' | 'held' | 'orbit' | 'catch' | null = null;
 
   constructor(app: HTMLElement) {
     this.canvas = document.createElement('canvas');
@@ -133,6 +134,7 @@ export class Game {
       shotName === 'bank' ||
       shotName === 'play' ||
       shotName === 'held' ||
+      shotName === 'orbit' ||
       (shotName?.startsWith('catch-') ?? false);
     if (!devQuery && !shotLaunch) this.tunables.showDebugStats = false;
     this.dev = new DevPanel(
@@ -231,6 +233,7 @@ export class Game {
       shot === 'bank' ||
       shot === 'play' ||
       shot === 'held' ||
+      shot === 'orbit' ||
       (shot?.startsWith('catch-') ?? false)
     ) {
       const mode =
@@ -242,16 +245,18 @@ export class Game {
               shot === 'windup' ||
               shot === 'bank' ||
               shot === 'play' ||
-              shot === 'held'
+              shot === 'held' ||
+              shot === 'orbit'
             ? shot
             : null;
       this.shotMode = mode;
       this.tunables.showDebugStats = false;
       const hud = document.getElementById('hud');
-      if (hud) hud.style.display = 'none';
+      if (hud && shot !== 'orbit') hud.style.display = 'none';
       const dev = document.getElementById('dev-panel');
       if (dev) dev.style.display = 'none';
       if (shot === 'windup' || shot === 'bank' || shot === 'held') this.poseStill();
+      if (shot === 'orbit') this.poseOrbit();
       if (shot?.startsWith('catch-')) this.poseCatch(shot);
     }
 
@@ -275,6 +280,7 @@ export class Game {
 
     this.view.applyVisuals(this.visuals());
     this.camBadge = document.getElementById('cam-rec');
+    this.orbitBadge = document.getElementById('orbit-mode');
     this.dev.onToggleCamLog = () => this.toggleCamLog();
     this.dev.onMarkCamLog = () => {
       this.camLog.mark();
@@ -360,6 +366,31 @@ export class Game {
     this.sim.ball.position.set(side * 0.55, 0.35 + lift * 0.45, 1.05);
   }
 
+  /** Side view with the orbit badge up. Physics does not step. */
+  private poseOrbit(): void {
+    const human = this.sim.getHuman();
+    human.position.set(0, 0, 0);
+    human.velocity.set(0, 0, 0);
+    human.facing.set(0, 0, 1);
+    human.up.set(0, 1, 0);
+    this.sim.yaw = 0;
+    this.sim.pitch = 0.12;
+    this.sim.noteLookEdit();
+    this.sim.orbiting = true;
+    this.sim.orbitYaw = 1.15;
+    this.sim.orbitPitch = 0.08;
+    this.sim.kickoffLock = 0;
+    this.sim.tunables.showHelp = false;
+    this.sim.tunables.camDistance = 4.2;
+    for (const player of this.sim.players) {
+      if (player.id !== human.id) player.active = false;
+    }
+    const hints = document.getElementById('hints');
+    if (hints) hints.hidden = true;
+    const badge = document.getElementById('orbit-mode');
+    if (badge) badge.hidden = false;
+  }
+
   /** Park the human in frame for the windup and bank stills. Physics does not step. */
   private poseStill(): void {
     const human = this.sim.getHuman();
@@ -435,6 +466,7 @@ export class Game {
     // first so this sample is the curve's origin: it does not bend the arc
     // and it does not turn the camera. Later samples do. Apply it once.
     this.sim.armShotAim(fresh);
+    this.sim.noteOrbitHold(Boolean(fresh.orbitHeld));
     this.sim.applyFrameLook(fresh, dt);
     this.sim.nudgeAimDistance(fresh.aimRangeDelta);
     this.sim.noteZoomToggle(fresh);
@@ -540,6 +572,7 @@ export class Game {
       upRebuilt: chase.rebuilt,
       limitClimb,
       rise,
+      camMode: this.sim.cameraMode(),
       action: human.actionPose,
       throwPhase: round(this.sim.throwClock()),
       kickPhase: round(this.sim.dropKickPhase(human.id)),
@@ -727,6 +760,7 @@ export class Game {
       ballCamBtn.textContent = on ? 'Ball cam' : 'Ball cam off';
     }
     this.goalBanner?.classList.toggle('show', this.sim.goalCelebrate > 0);
+    if (this.orbitBadge) this.orbitBadge.hidden = this.sim.cameraMode() === 'chase';
 
     const b = this.sim.ball;
     this.possessionEl.classList.remove('you', 'orange', 'free');

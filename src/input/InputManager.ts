@@ -28,6 +28,7 @@ const KEYS = {
   fullscreen: ['F11'],
   camLog: ['F8'],
   camMark: ['F9'],
+  orbit: ['Tab'],
 };
 
 /**
@@ -36,7 +37,7 @@ const KEYS = {
  * preventDefault for those. Fullscreen keyboard lock is what actually catches them.
  */
 export function browserKeyBlocked(code: string, ctrl: boolean): boolean {
-  if (code === 'Space' || code === 'ControlLeft' || code === 'ControlRight') return true;
+  if (code === 'Space' || code === 'ControlLeft' || code === 'ControlRight' || code === 'Tab') return true;
   return ctrl;
 }
 
@@ -519,6 +520,7 @@ export class InputManager {
       // Wheel-up (negative deltaY) lengthens the aim. ~3 units per notch.
       aimRangeDelta: -this.wheel * 0.03,
       callForPass: this.anyJust(KEYS.callForPass),
+      orbitHeld: this.anyDown(KEYS.orbit),
     };
     this.camLogEdges = {
       toggle: this.anyJust(KEYS.camLog),

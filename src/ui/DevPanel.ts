@@ -305,6 +305,8 @@ export function defaultTunables(): Tunables {
     strafeSpeedMult: PLAYER.strafeSpeedMult,
     limitClimb: 1,
     riseWeight: 1,
+    orbitSens: 1,
+    orbitReturn: 4.5,
     goalieGuardSpeed: 1,
     catchAimDeadzone: 0.34,
     catchSwipeTime: 0.34,
@@ -791,6 +793,8 @@ export class DevPanel {
       this.bool('Zoom hold (V / LB)', 'zoomHoldMode');
       this.bool('Invert look X', 'mouseLookInvertX');
       this.bool('Invert look Y', 'mouseLookInvertY');
+      this.range('Orbit sensitivity', 'orbitSens', 0.25, 2.5, 0.05);
+      this.range('Orbit return', 'orbitReturn', 0.8, 14, 0.1);
     });
 
     this.section('Water', 'water', () => {
